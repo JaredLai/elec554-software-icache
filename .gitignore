@@ -18,3 +18,4 @@ __pycache__/
 # Executable-runtime captures are local reproducible artifacts; commit compact
 # references instead.
 results/raw/runtime-*/
+results/raw/chaining-*/

@@ -1,0 +1,67 @@
+diff --git a/riscv/fetch_timing.h b/riscv/fetch_timing.h
+--- a/riscv/fetch_timing.h
++++ b/riscv/fetch_timing.h
+@@ -21,6 +21,7 @@
+     uint64_t manager_begin = 0, manager_end = 0;
+     uint64_t slots_begin = 0, slots_end = 0;
+     uint64_t backing_begin = 0, backing_end = 0;
++    uint64_t chain_write_begin = 0, chain_write_end = 0;
+   };
+   explicit FetchTiming(Config config) : cfg_(config) {
+     if (cfg_.mode != "uncached" && cfg_.mode != "software" && cfg_.mode != "hardware")
+@@ -40,6 +41,7 @@
+     ages_.assign(tags_.size(), 0);  // Age zero denotes a cold/invalid line.
+   }
+   void Fetch(uint64_t pc) {
++    current_pc_ = pc;
+     ++fetches_;
+     if (pc & 3) { ++violations_; return; }
+     if (cfg_.mode == "software") {
+@@ -78,13 +80,17 @@
+     } else if (Within(address, bytes, cfg_.slots_begin, cfg_.slots_end)) {
+       if (!store || bytes != 4 || (address & 3)) { ++violations_; return; }
+       ++slot_stores_; data_extra_ += cfg_.sram - 1;
++      if (cfg_.chain_write_begin < cfg_.chain_write_end &&
++          Within(current_pc_, 4, cfg_.chain_write_begin, cfg_.chain_write_end))
++        ++chain_stores_;
++      else ++copy_stores_;
+     }
+   }
+   void UnsupportedMemory() { ++violations_; }
+   void ValidateRetirement(uint64_t retired) {
+     if (retired != fetches_) ++violations_;
+     if (cfg_.mode == "software" &&
+-        (backing_words_ != slot_stores_ || backing_words_ != bursts_ * 8))
++        (backing_words_ != copy_stores_ || backing_words_ != bursts_ * 8))
+       ++violations_;
+   }
+   bool valid() const { return violations_ == 0; }
+@@ -100,6 +106,8 @@
+         << ",\"slot_fetches\":" << slot_fetches_ << ",\"external_fetches\":" << external_fetches_
+         << ",\"hardware_hits\":" << hits_ << ",\"hardware_misses\":" << misses_
+         << ",\"backing_words\":" << backing_words_ << ",\"backing_bursts\":" << bursts_
++        << ",\"copy_word_stores\":" << copy_stores_
++        << ",\"chain_word_stores\":" << chain_stores_
+         << ",\"slot_word_stores\":" << slot_stores_ << ",\"violations\":" << violations_
+         << ",\"fetch_stall_cycles\":" << fetch_extra_ << ",\"transfer_stall_cycles\":" << data_extra_
+         << ",\"estimated_cycles\":" << estimated(native)
+@@ -118,6 +126,7 @@
+   uint64_t fetches_ = 0, manager_fetches_ = 0, slot_fetches_ = 0, external_fetches_ = 0;
+   uint64_t hits_ = 0, misses_ = 0, backing_words_ = 0, bursts_ = 0, slot_stores_ = 0;
+   uint64_t violations_ = 0, fetch_extra_ = 0, data_extra_ = 0;
++  uint64_t copy_stores_ = 0, chain_stores_ = 0, current_pc_ = 0;
+   uint64_t next_word_ = UINT64_MAX, burst_line_ = UINT64_MAX;
+ };
+ }  // namespace mpact::sim::riscv
+diff --git a/riscv/rv32g_sim.cc b/riscv/rv32g_sim.cc
+--- a/riscv/rv32g_sim.cc
++++ b/riscv/rv32g_sim.cc
+@@ -2,6 +2,8 @@
+     cfg.slots_end = symbol("__cache_end");
+     cfg.backing_begin = symbol("__backing_begin");
+     cfg.backing_end = symbol("__backing_end");
++    cfg.chain_write_begin = symbol("__chain_write_begin");
++    cfg.chain_write_end = symbol("__chain_write_end");
+     if (cfg.mode == "software") {
+       cfg.capacity = cfg.slots_end - cfg.slots_begin;
+       cfg.ways = 1;

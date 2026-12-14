@@ -98,3 +98,17 @@ manager_stack: .space 4096
 manager_stack_top:
 trap_stack: .space 4096
 trap_stack_top:
+
+# Explicit PC provenance for chain patch/unpatch stores. Only this helper writes
+# links; block copies stay in install(). No simulator state changes are hidden.
+.section .text,"ax"
+.balign 4
+.globl runtime_chain_write
+.globl __chain_write_begin
+.globl __chain_write_end
+runtime_chain_write:
+__chain_write_begin:
+  sw a1, 0(a0)
+  fence.i
+  ret
+__chain_write_end:

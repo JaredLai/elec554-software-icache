@@ -1,0 +1,22 @@
+{
+  "git_commit": "3a20dfa53781097bb67836d31678ad6fbfbf97a0",
+  "source_sha256": {
+    "runtime/manager.c": "f2dbded88fa2c54e03ed2d52f0543b05c000ba73bced9e3541f0f07095dd4342",
+    "runtime/entry.S": "986626854ca36a74761fd8be4e3105494281b96b3acdf5b6073afb3bee049fe3",
+    "preprocessing/build_runtime.py": "54e1ae4580d0761b1acf359c7917c948db72c202a6e116803664d164c85a10b6",
+    "simulator/patches/0006-chaining-timing.patch": "1b6e1944062535aad44a8cad0193131b6b51a029ba5bc865d9fb86de27d3bdee",
+    "preprocessing/run_chaining_sweep.py": "01671605e3f4b4e826a44b1ed0f79b503c6e86338e891e6297a3c4e22f744f83"
+  },
+  "simulator_sha256": "b7cbb53680383f2e15526f061a2ea142282f12b7cc1aed4a786c0e49ab0666e6",
+  "input_sha256": {
+    "fib": "579b4cfceac30627a189496499445cbe5e4a98ceaf552d2f98ace2f2a60eed8c",
+    "fsm": "ee8274391982fe18706a600da2897a4d8a62a28bfa03dc530039a8dad10da554",
+    "matmul": "0a43487dca16a629ec5a2d325d5ae97fcf35a82cca0b200021cb79bfd86f9bf0",
+    "qsort": "9020242a06259dd002d3d2340d669befc9b7618e72fc0c23f6503fa40b85d000"
+  },
+  "timing_assumptions": {
+    "first": 20,
+    "beat": 1,
+    "sram": 1
+  }
+}
