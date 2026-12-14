@@ -1,7 +1,7 @@
 # Current report rubric checklist
 
-`report/main.tex` and its seven-page `main.pdf` describe the executable prototype
-and the conditional fetch-latency study. Checked items concern report content/layout, not completion of all
+`report/main.tex` and its eight-page `main.pdf` describe executable FIFO/direct
+chaining, matched off/on results and the conditional fetch-latency study. Checked items concern report content/layout, not completion of all
 planned runtime features or independent human approval.
 
 - [x] Title (5): Executing Relocated RV32 Instructions with a Resident Software Cache.
@@ -10,8 +10,9 @@ planned runtime features or independent human approval.
 - [x] Abstract (10): exactly one paragraph.
 - [x] Project write-up (50): motivation, executable RV32 implementation, verified
   instruction counts, explicit conditional latency estimates, footprint limits and
-  repository link and benchmark-by-benchmark theoretical comparison; no measured
-  hardware speedup or completed chaining claim.
+  repository link, per-workload theory, matched chaining benefits/regressions and
+  a four-way original/off/on/hardware table. Direct chaining is implemented;
+  full FIFO/flush validation and measured hardware/energy benefits are not claimed.
 - [x] References (10): original paper, MPACT-RiscV/MPACT-Sim and RISC-V ISA manuals.
 - [x] At least five IEEE conference pages (10): rendered PDF checked, US letter;
   title/authors, diagram, tables and references inspected.

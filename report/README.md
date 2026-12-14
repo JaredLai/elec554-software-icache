@@ -1,12 +1,12 @@
 # Executable RV32 instruction-cache report
 
-- `main.tex`: implementation, native counts and explicit fetch-latency estimates.
-- `main.pdf`: compiled seven-page IEEE conference-format report.
-- `IEEEtran.cls` and `template-conference.tex`: supplied IEEE template resources.
+- `main.tex`: current implementation, matched chaining results and fixed-assumption comparisons.
+- `main.pdf`: compiled eight-page IEEE conference-format report.
+- `IEEEtran.cls` and `template-conference.tex`: supplied template resources.
 
-## Compile normally
+## Compile
 
-Use VS Code's LaTeX extension on `main.tex`, or from repository root:
+Use VS Code's LaTeX extension on `main.tex`, or:
 
 ```sh
 cd report
@@ -14,39 +14,50 @@ pdflatex -interaction=nonstopmode -halt-on-error main.tex
 pdflatex -interaction=nonstopmode -halt-on-error main.tex
 ```
 
-Tables are directly in LaTeX. No Python, generated table files, shell-escape or
-experiment rerun is required to compile. Standard TeX packages include `balance`
-for final-page columns and TikZ (`arrows.meta`, `shapes.geometric`) for the build/
-runtime flowchart. On Ubuntu these are available through the usual TeX Live
-LaTeX-extra/pictures packages. Auxiliary outputs are ignored.
+Tables are directly in LaTeX: no Python generator, experiment rerun or shell-escape
+is needed. Standard TeX Live LaTeX-extra/pictures packages supply `flushend` for
+final-column balancing and TikZ (`arrows.meta`, `shapes.geometric`) for Figure 1.
+Auxiliary outputs are ignored.
 
-## Evidence and interpretation
+## Current coverage
 
-Current tables are checked against `results/reference/fetch-timing/`:
-- 40 actual executions PASS; 13 Python tests plus standalone C++ tests pass.
-- Native instruction expansion is 43.57–67.73x the originals, not a measured
-  hardware slowdown. Separate external backing/volatile reads changed generated
-  instructions; historical executable reference counts are not mixed into tables.
-- 640 latency rows are analytical repricings of fixed actual access counts, not
-  640 simulator runs. Equations distinguish total access costs and extra stalls.
-- At eight slots, external first word 100 cycles and SRAM/sequential words 1,
-  estimated speedups vs uncached fetch range from 1.23x to 2.29x. At 20-cycle
-  first words those cases lose. They remain far behind modeled hardware caches.
-- A benchmark-comparison subsection contrasts recursion, nested loops, indirect
-  state dispatch and data-dependent partitioning. Its new table reports observed
-  copies at 1/2/8 slots and copy intensity, explicitly not a miss rate.
-- The equation `speedup(L) = L / [E + rho*(L-1)]` (SRAM/burst words one cycle)
-  separates native expansion from copy traffic, explaining different break-even
-  thresholds without claiming unmeasured working sets or branch-prediction costs.
-- Resident allocations of 11,576–14,216 bytes are additional to the 256 slots;
-  hardware tag/control area, precise pipeline costs and energy are not modeled.
+- Post-link RV32IM rewriting, real SRAM copying, virtual returns, traps/GPRs and
+  instruction-decode coherence.
+- Optional direct `jal x0` chaining, source-survival checks and full-scan incoming
+  link restoration before FIFO reuse. Indirect exits/returns still dispatch.
+- Figure 1 separates build from execution and explicitly shows the patched-direct
+  bypass, unpatched trap path, hit/miss split, unlink/copy and optional patch step.
+- The 40-case **unchained** fetch study and its 640 analytical latency rows remain
+  separate from the 24 actual matched chaining cases. All 24 numerical results
+  reproduced on the existing host; ELF files were not bit-identical.
+- The full suite passes 14 methods, including 24 off/on execution subcases, plus
+  both standalone timing C++ tests. Focused exhaustive stale-link tests remain open.
 
-The report states optimistic sequential external buffering, serialized/no-feedback
-accounting and other assumptions. Region checks cover observed fetch intervals,
-not general safety or hardware execute protection. Chaining, flush replacement,
-full manager diagnostic export and general interrupt support remain incomplete.
+## Four-way comparison (Table V)
 
-Authors/emails/net IDs, one-paragraph abstract, primary/ISA references, project
-URL and AI-use limitations are included. The PDF
-was rendered and tables/equations/references inspected. Author review remains
-required; this is not a claim to reproduce the original paper's performance.
+Uses eight software slots, a 256-byte hardware **data** cache, L=20 and B=S=1.
+Original means uncached external instruction fetching. The table combines original/
+hardware records from `results/reference/fetch-timing/access-counts.csv` with off/on
+records from `results/reference/chaining/summary.csv`; off totals and backing image/
+data bytes agree. It is not a new four-way simulator rerun.
+
+- fib: 781,880 / 1,703,472 / 669,982 / 39,283 estimated cycles.
+- fsm: 45,160 / 127,136 / 131,040 / 2,555.
+- matmul: 14,880 / 36,765 / 16,506 / 1,014.
+- qsort: 40,320 / 133,189 / 307,571 / 3,501.
+
+Order: original / software off / software on / hardware. Fib's chained runtime is
+14.3% below original cycles, whereas matmul remains 10.9% above original despite
+its large improvement over off. Fsm and qsort lose with chaining. The 2.54x/2.23x
+fib/matmul gains compare off/on, not original/on or hardware/on.
+
+Equal slot capacity is not equal total memory or silicon area: software also
+requires resident code/tables/stacks; hardware tag/control area is not modeled.
+The separate 8-KiB `hardware_total` cases are not used in this four-way table.
+No measured hardware speedup, energy benefit, universal chaining gain or original-
+paper near-parity claim is made. Existing buffering/no-feedback/trap-cost caveats
+and the bootstrap overlapping-patch rerun limitation remain explicit.
+
+All table counts/ratios are checked against the corresponding compact references.
+The rendered diagram, four-way table, equations and balanced references were
+inspected. Author scientific review and fresh-environment validation remain open.
