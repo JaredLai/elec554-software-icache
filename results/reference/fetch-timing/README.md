@@ -1,5 +1,9 @@
 # Fetch-latency sensitivity reference
 
+All software rows in this capture have **chaining off**. The merged optional
+chaining implementation has separate matched data under `../chaining/`; do not
+reinterpret the estimates below as chained performance.
+
 Compact results from local ignored capture
 `results/raw/runtime-fetch-reference-20261214/`:
 

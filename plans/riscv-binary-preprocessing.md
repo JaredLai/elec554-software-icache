@@ -1,31 +1,73 @@
-# Phase II — Executable RV32 Software Instruction Cache (approved 2026-12-14)
+# Executable RV32 instruction caching — approved scope and status
 
-## Motivation and correction
-The superseded Phase I was a **metadata-only model**; its implementation, results and report were removed at the user's request. It does not reproduce the offline code rewriting in Miller and Agarwal, *Software-based Instruction Caching for Embedded Processors*, ASPLOS 2006, §§2.1–2.3 (https://groups.csail.mit.edu/cag/raw/documents/Miller-ASPLOS-2006.pdf). The user approved a **post-link RV32 ELF input** and real executable preprocessing, with its deviation from the paper's pre-link object rewriter clearly labeled. Historical decisions remain in Git and the append-only log, not as current result/report artifacts. The paper's ~24-cycle FIFO figure concerns **chain creation bookkeeping** (up to 24 additional cycles), not a universal per-eviction invalidation penalty; prior model assumptions must not be attributed to the paper.
+## Architectural scope
 
-## Target architecture and constraints
-- Linux/WSL, pinned MPACT-RiscV and RV32IM bare-metal GCC, four existing benchmarks; keep runtime, loader/ELF transformer, tests, and raw results in existing directory layout.
-- Offline preprocessor reads a linked RV32 ELF and emits transformed block images, virtual-address destinations, diagnostics, and a cache-enabled ELF linked to a resident RV32 dispatcher. Basic blocks are split/padded into eight-word cache blocks where feasible; external code in DRAM is data, only a reserved SRAM manager and loaded blocks execute. Preserve RV32 ABI/call-return correctness and data/jump-table references. Explicitly reject unhandled PC-relative data, unsupported opcodes/relocations, out-of-range branches, and layouts which cannot fit. Do not silently interpret a simulated cache-hit event as physical instruction rewriting.
-- Runtime uses RV32 instructions to copy code from DRAM to SRAM, map virtual block IDs to resident slots, dispatch to SRAM, replace FIFO/flush, and when enabled patch eligible direct exits; remove/reset stale chains before eviction. Retain a verified entry/exit trace and counters. Use real `fence.i` and a minimal simulator decode-cache invalidation hook for modified SRAM; no artificial execution from original DRAM `.text` except a pinned startup/manager region.
-- Collect executable-runtime measurements separately and explain altered benchmark code/ELF layouts; the removed model is not a current comparison implementation. Claims about cycle accuracy or hardware energy remain out of scope.
+Adapt Miller/Agarwal, *Software-based Instruction Caching for Embedded Processors*
+(ASPLOS 2006, §§2.1–2.3), using a **post-link RV32 ELF** rather than the original
+pre-link object rewriting. The deviation is intentional and must be disclosed.
+Unsupported opcodes, references and layouts fail rather than silently corrupt code.
 
-## Implementation checkpoints (do not skip proof of execution)
-- [x] P1. Prototype restricted post-link reader and static CFG/block descriptors; emit source-to-block map, destinations table, pad/split statistics, clear unsupported-instruction failures; tests on tiny hand-written RV32IM fixtures. Use `preprocessing/` for transform, tests, and generated images (generated artifacts ignored).
-- [ ] P2. **Execution implemented and verified on 12 cases; full checkpoint still open for explicit fetch-provenance/trace export.** Resident RV32 manager and linked ELF packaging, with actual physical SRAM copies and no chaining; ensure `tohost` checksums and code-fetch provenance on one fixture, then four workloads; detect and reject execution in DRAM code storage. Add simulator coherency on `fence.i`/SRAM writes and validate same-address reloading after eviction.
-- [ ] P3. Direct transfer patching for branch/jump and calls with virtual return-address preservation, then FIFO/flush unchaining. Validate taken/not-taken, same-block transfer, indirect returns/jump tables, one-slot cache and repeated eviction without stale targets. Separate preprocessor output bytes and runtime trace evidence from cost estimates.
-- [ ] P4. Run the matched four-workload matrix with no-chaining/chaining × FIFO/flush × capacities. Export immutable raw counters, original/rewritten ELF hashes, generated block maps and invocation manifests. Compare outputs and explain padding, manager instruction counts, patching/eviction costs and RV32-specific limits. Revise `report/main.tex` and PDF to describe what was actually implemented and to correct former extrapolations. Verify at least five IEEE pages, reproducibility from fresh clone and updated public GitHub URL.
+Pinned MPACT-RiscV on Linux/WSL executes real transformed instructions copied from
+external backing images into 32-byte SRAM slots. A resident RV32 runtime handles
+FIFO loading, virtual targets/returns, traps and optional direct chaining.
+Instruction coherence uses real `fence.i` with retirement-safe decoded-cache
+invalidation. Estimates are separate additive accounting, not hardware timings.
 
-## Verified checkpoint evidence (2026-12-14)
-- P1: `preprocessing/rewrite_rv32.py`, eight fixture/benchmark tests. Four inputs produce fib 14, FSM 20, matmul 20, qsort 30 blocks. Initialized data remain at original VMAs; absolute FSM jump pointers become block entries. Restrictions remain explicit in `preprocessing/README.md`.
-- P2 implementation is in root `runtime/` (rather than the initially suggested `simulator/runtime/`) and `preprocessing/build_runtime.py`. Actual machine-mode trap dispatch, GPR preservation, virtual return links, FIFO slot copying and `fence.i` execute. Tracked `results/reference/runtime/summary.csv` (full raw capture retained locally in ignored `results/raw/runtime-p2-20261214T195607Z/`): four workloads × capacities 1/2/8 and four original controls all PASS. Two additional runtime tests verify capacity-one return/register preservation and unknown indirect-target rejection. Original executable text is not packaged at its original VMA; explicit fetch-region traces and automatic resident-counter exports remain to be added before closing P2.
-- No direct exit patching or chaining is implemented yet. `report/main.tex` and its seven-page PDF document the actual executable prototype, native instruction results and conditional fetch estimates, including open validation/optimization gates. Obsolete timing assumptions are not applied to current native counts.
+## Checkpoints and evidence
 
-## Results retention (user-approved compromise)
-Keep scripts, compact reference summaries and tool/source versions in Git. Full generated runtime binaries, raw protos, maps and logs remain local in ignored runtime capture directories, reproducible using the tracked runner. Phase I raw data were subsequently removed in a separate cleanup commit; prior versions remain accessible through Git history. Preserve local captures without overwriting them; do not push raw runtime artifacts or imply that local-only evidence ships in a clone.
+- [x] Offline restricted ELF reader/CFG/block images, destinations/source maps,
+  pad/split counts and tiny fixture/benchmark rejection tests. Four programs yield
+  fib 14 / FSM 20 / matmul 20 / qsort 30 static images. Initialized data retain VMAs;
+  absolute FSM pointers become leaders. Limits: `preprocessing/README.md`.
+- [ ] **Resident execution substantially implemented; detailed tracing still open.**
+  Actual copying/trap dispatch/virtual returns/GPR preservation work at capacities
+  1/2/8. Dynamic fetch-region, retirement and copy/store invariants are checked.
+  Older 16-case controls and 40-case timing references remain distinct. Detailed
+  block-entry/exit/generation traces and full diagnostic export are not complete.
+- [ ] **Direct chaining and FIFO unlinking implemented; full gate still open.**
+  Merged PR #1 adds `jal x0` exit patching, source-survival checking, incoming
+  EBREAK restoration and `fence.i` on each patch. All 24 FIFO off/on cases pass and
+  reproduce numerically. Full slot/exit scans differ from the paper's optimized
+  bookkeeping. Flush policy and focused exhaustive stale-chain/branch/return/
+  same-slot tests remain incomplete; do not mark this broader gate finished.
+- [ ] **Matched study/report partially complete.** 40 unchained timing cases and
+  640 analytical latency scenarios; 24 matched FIFO chaining cases at L=20/B=S=1.
+  Chaining helps fib/matmul at eight slots but loses on fsm/qsort and every one-/
+  two-slot pair. The eight-page report/diagram and benchmark analysis now include
+  chaining and a fixed-assumption four-way baseline table. The
+  full chained/unchained × FIFO/flush matrix, current fresh-clone/WSL validation
+  and calibrated hardware comparison are not complete.
 
-## Reuse / files
-- Reuse shared `benchmarks/` (startup, linker, checksum checks), `simulator/bootstrap.sh`/pinned patches and ELF fingerprint utilities. The superseded observer header, sweep and plotter have been removed; executable evidence comes from the runtime builder/runner.
-- Add `preprocessing/rewrite_*.py`, `preprocessing/tests/`, `simulator/runtime/` (RV32 asm/C), simulator coherence patch(es) under `simulator/patches/`, transformed-build scripts/configs in `benchmarks/` or `preprocessing/`, `results/raw/rewritten-*`, `docs/project-log.md`, `docs/methodology.md`, and updated `README.md`/`report/`.
+## Current implementation and reference files
 
-## Gates and reporting
-Each checkpoint requires a reproducible command, real execution test, logged success/failure and Git commit before describing it as done. If strict 8-word blocks or all four workloads prove infeasible, record the exact unsupported construct and provide an honest smaller demonstrated subset; never substitute the old metadata model or fabricate comparable hardware results. Preserve new local runtime captures without overwriting them; retain historical decisions in Git/log. The user authorized removal of the old model report; its replacement now describes the verified executable prototype, without claiming completion of the broader optimization matrix. No further user approval is required for the agreed post-link approach; ask before relaxing its essential requirement of executable preprocessing.
+- `preprocessing/rewrite_rv32.py`, `build_runtime.py`, `run_fetch_study.py`,
+  `run_chaining_sweep.py`, and fixture/execution tests.
+- `runtime/manager.c` and `runtime/entry.S`: resident copying/traps and links.
+- `simulator/patches/0004-*`, `0005-*`, `0006-*`: coherence, observed accesses,
+  copy-vs-link store classification. Clean patch application works; the existing
+  bootstrap per-patch rerun checks can fail after overlapping patches are applied.
+- `results/reference/runtime/`: historical checkpoint native counts.
+- `results/reference/fetch-timing/`: unchained access counts/estimates and versions.
+- `results/reference/chaining/`: 24 matched counts, original/reproduction source
+  metadata and ELF/allocated-section hashes; current source hashes match capture.
+- `report/main.tex`/`main.pdf`: eight-page current implementation/results report,
+  with explicit remaining validation and optimization gates.
+
+The original paper achieved under 10% hardware-cache overhead on five of nine
+benchmarks using optimized runtime bypass. Our measured chain benefits/regressions
+are conditional software-vs-software comparisons, not that near-parity result.
+The paper's FIFO chain-creation bookkeeping discussion is not a universal eviction
+penalty for this different full-scan implementation.
+
+## Retention and publication
+
+Track scripts, compact reference summaries/source/tool hashes and report. Keep new
+full ELFs/images/maps/logs/protos local and ignored without overwriting captures.
+PR #1 was normally merged, so historical raw-artifact commits remain in Git even
+though the current tree has no raw files. Do not rewrite history silently.
+
+Each claimed checkpoint requires execution evidence, reproducible commands and a
+project-log entry. Maintain the append-only log and distinguish the original
+agent capture, independent rerun and fresh-environment validation. The latter has
+not yet been completed. Do not invent energy, area, instruction-cache hit-rate or
+pipeline measurements from aggregate instruction counters.

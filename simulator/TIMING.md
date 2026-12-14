@@ -1,7 +1,8 @@
 # Address-based fetch and transfer estimates
 
 `0005-fetch-timing.patch` instruments actual dynamic fetches and scalar semantic
-memory accesses. It does not change execution, native counters, memory timing or
+memory accesses. `0006-chaining-timing.patch` extends the accounting for actual
+link-patch/restoration stores, classified by the executing helper PC. It does not change execution, native counters, memory timing or
 program-visible cycle CSRs. Estimates are exported separately to
 `<elf-name>.timing.json`; ordinary `.proto` counters retain their original meaning.
 This is blocking additive accounting, not cycle-accurate pipeline simulation.
@@ -56,8 +57,8 @@ an optimistic declared buffering assumption, not evidence that the compiler
 issues a hardware burst. A line boundary always starts a new transaction.
 
 Original application data, manager table/stack accesses and other common data
-accesses retain native costs; only instruction fetch and code-copy payloads get
-extra stalls. Trap/fence/branch costs beyond their native instruction execution,
+accesses retain native costs; instruction fetch, code-copy payloads and link
+patch/restoration stores get the declared extra stalls. Trap/fence/branch costs beyond their native instruction execution,
 queueing, overlap, bus contention, hardware tag storage/energy, and memory
 protection are not modeled. There is no energy estimate.
 
@@ -66,9 +67,19 @@ protection are not modeled. There is no energy estimate.
 `build_runtime.py` puts source images in `.backing` at `0x83000000`, separate from
 resident code/tables/stacks at `0x81000000` and slots at `0x82000000`. The images are
 volatile to require real word reads. Linker symbols bound manager executable text,
-slots and backing images. The timing code verifies fetch/retirement counts and
-checks eight backing reads and eight slot stores per complete copied block.
-Backing read counts and resident/slot fetch counts are actual observed events.
+slots and backing images. The timing code verifies fetch/retirement counts and eight backing reads/eight
+**copy stores** per complete copied block. Link patch/restoration uses an explicit
+`runtime_chain_write` helper interval, distinguished through its executing PC:
+
+- `backing_words = copy_word_stores = 8 * backing_bursts`.
+- `slot_word_stores = copy_word_stores + chain_word_stores`.
+- `chain_word_stores` combines installing and restoring links, not chain hits.
+
+Both classes of stores incur `(S-1)` extra cycles, so `slot_word_stores` in the
+software equation above remains the total, including chaining. Patch/fence/scan
+instructions already contribute to native cycles. At S=1 no additional slot-store
+stalls are charged, but the instructions are not free. These are actual dynamic
+fetch/read/store observations, not inferred cache-hit or eviction counters.
 
 `build.json` records resident, slot and external backing-image byte allocations.
 Resident bytes include code, descriptors, state, padding and both 4-KiB stacks,
@@ -109,4 +120,29 @@ accesses and invalid latency. Executable Python tests compare timed and untimed
 native counts, verify copying from separate external storage, and require invalid
 configuration/fetch regions to fail. A successful region check establishes only
 allowed fetch intervals for that run; it does not prove general CFG correctness,
-execute protection, interrupt safety or future direct-chain invalidation.
+execute protection, interrupt safety or exhaustive direct-chain invalidation.
+
+## Matched direct-chaining comparison
+
+```sh
+# Fresh simulator checkout, then build benchmarks and set RISCV_GCC if needed.
+python3 preprocessing/run_chaining_sweep.py results/raw/chaining-NEW-ID
+# Extra hand-checkable copy-vs-patch test.
+g++ -std=c++17 -Wall -Wextra -Werror -I simulator/mpact-riscv \
+  simulator/tests/chaining_fetch_timing_test.cc -o /tmp/chaining-timing-test
+/tmp/chaining-timing-test
+```
+
+The new runner performs 24 actual cases: four workloads × capacities 1/2/8 ×
+chain off/on, at L=20/B=S=1. It verifies PASS, timing validity and copy/patch store
+identities. Compact references and independently reproduced counts are in
+`results/reference/chaining/`. Source copies stay identical between off/on in
+these workloads; the changed totals reflect native manager/link-maintenance work,
+not fewer backing blocks. No new hardware-cache comparison is measured by this
+runner. The earlier 640-row study remains an **unchained** sensitivity dataset.
+
+Patch 0006 modifies files introduced by 0005. On a fully patched checkout, the
+bootstrap script's sequential already-applied checks may reject 0005 even though
+its effects are present. For fresh setup/upgrades use a fresh nested checkout and
+apply the stack once; preserve old work elsewhere. This known bootstrap rerun
+limitation is not fixed by the documentation update.

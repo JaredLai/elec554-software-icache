@@ -3,7 +3,7 @@
 `UPSTREAM_VERSION.md` pins upstream; the ignored nested checkout is
 `simulator/mpact-riscv/`. All necessary changes are tracked patches, not private
 nested-repository edits. Install Linux/WSL prerequisites from the root README,
-then run:
+then run from a **fresh nested checkout**:
 
 ```sh
 bash simulator/bootstrap.sh
@@ -20,11 +20,17 @@ Phase I observer patch. Its numbering is retained for historical references.
 The obsolete residency observer and its tests/flags have been removed.
 `0005-fetch-timing.patch` independently observes actual fetches and scalar accesses
 for the optional address-based timing study; it exports estimates separately from
-native statistics. See `TIMING.md` for modes, formulas, validation and limits.
+native statistics. `0006-chaining-timing.patch` adds helper-PC classification of
+code-copy versus link patch/restoration stores, so eight-word copy checks remain
+valid with executable chaining. See `TIMING.md` for formulas, tests and limits.
 
 When reusing an old modified checkout, move it aside and bootstrap a clean
 checkout. Bootstrap checks patch application but does not discard or reconcile
-unrelated local changes.
+unrelated local changes. In addition, 0006 modifies files introduced by 0005;
+the per-patch already-applied check is not robust to this overlap. Rerunning
+bootstrap on the fully patched stack can fail at 0005. Preserve the old checkout
+outside the project (for example, move it to a new unused `/tmp/` path) and start
+a fresh nested checkout for upgrades. Do not reset or delete edits blindly.
 
 Upstream `FenceI` was a no-op. The coherence patch records a pending fence and
 invalidates decoded instructions **after retirement**, before the next fetch.
@@ -49,4 +55,8 @@ address again: PASS is required. Replacing `fence.i` with `nop` is a negative
 control and must fail. Compile/run `simulator/tests/ebreak_trap_dispatch.S` with
 the same ISA flags to verify machine-mode trap/`mret` behavior. See
 `runtime/README.md` for transformed execution and the Python integration tests.
-Generated runtime captures belong in ignored `results/raw/runtime-*/` paths.
+Generated captures belong in ignored `results/raw/runtime-*/` or
+`results/raw/chaining-*/` paths. Also run `simulator/tests/fetch_timing_test.cc`
+and `simulator/tests/chaining_fetch_timing_test.cc` with `g++ -std=c++17 -I
+simulator/mpact-riscv` for hand-checkable timing identities. See `TIMING.md` for
+complete command lines.

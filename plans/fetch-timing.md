@@ -15,26 +15,31 @@ metadata-only instruction-cache implementation or a cycle-accurate core model.
 - [x] Region, retirement and complete-copy invariants fail the timing result on
   violations. This is per-run fetch-interval checking, not a general safety proof.
 - [x] Hand-checkable C++ and executable integration tests, invalid-input checks,
-  clean patch reconstruction and bootstrap idempotency.
+  clean patch reconstruction. The earlier idempotency check preceded 0006;
+  overlapping 0005/0006 now expose a documented bootstrap rerun limitation.
 - [x] Four workloads × three slot capacities, original uncached controls and
   hardware controls for slot-only and resident-plus-slot byte budgets: 40 PASS
   executions, 640 analytical sensitivity rows; compact references tracked and full
   raw artifacts ignored.
 
 ## Interpretation and remaining work
-At first-word latency 100, sequential words/SRAM 1, and eight slots, software
+For the **unchained** 40-case reference at first-word latency 100, sequential words/SRAM 1, and eight slots, software
 estimates beat uncached originals by 1.23–2.29x but remain far behind hardware-cache
 controls. At first-word latency 20 those software cases lose. These are conditional
 model outputs, not observed hardware speedups or the original paper's performance.
 
 The model assumes blocking accesses and a retained sequential external word
 buffer; no overlap, contention, precise trap/fence timing, hardware tag area,
-energy or asynchronous interrupts. Direct chains and incoming-link invalidation
-remain unimplemented. Trace estimates do not feed back into cycle CSRs. Native
+energy or asynchronous interrupts. Direct chaining and full-scan incoming-link
+restoration are now implemented and covered by a separate 24-case off/on study.
+0006 separates copy and patch stores; all stores retain their SRAM extra costs.
+Detailed manager hit/eviction diagnostics and flush policy remain open. Trace
+estimates do not feed back into cycle CSRs. Native
 counts changed when backing layout/read requirements changed, so old executable
 reference results remain historical rather than being silently overwritten.
 
-The report is updated separately to distinguish current native counts from
-estimates, identify assumptions and expose the runtime's resident memory footprint.
-Its seven-page PDF is built directly with pdfLaTeX and includes the new reference
-tables. Publish nothing without the user's approval.
+The report update distinguishes the unchained sensitivity dataset from matched
+chaining benefits/regressions and preserves the resident-footprint/area caveats.
+It is built directly with pdfLaTeX/VS Code, not a Python compilation script.
+Original and rerun chaining CSV/timing values match exactly on the development
+host; that is not a bit-identical build or fresh-environment validation.

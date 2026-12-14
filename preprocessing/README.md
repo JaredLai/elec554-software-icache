@@ -1,39 +1,95 @@
-# Preprocessing
+# RV32IM preprocessing and experiment tools
 
-## P1 post-link RV32IM binary transformer — interface v1
+Python tools use only the standard library. Run from repository root after
+building benchmarks and installing the patched simulator.
 
-Run from repository root:
+## Offline rewriting
 
 ```sh
 python3 preprocessing/rewrite_rv32.py benchmarks/fib.elf --out /tmp/rv32-fib
-python3 -m unittest discover -s preprocessing/tests -v
 ```
 
-`blocks.bin` contains **real transformed machine-code bytes**, contiguous 32-byte blocks (eight little-endian 32-bit RV32IM words each); it is **not** an ELF and cannot run without a separate resident manager and a loader. `data.bin` concatenates initialized allocated sections without modifying their bytes; `initialized_data_sections` records each original VMA, byte offset and size (e.g. qsort's integer `.data`, FSM's absolute-pointer `.rodata` jump table). The loader must restore these bytes at those VMAs, initialize original NOBITS/BSS and stack from the source ELF, and never fetch from original `.text`. `manifest.json` is `rv32im-trap-blocks-v1`: `blocks[id].virtual_entry`, `source_pcs`, `words`, `exits`, `source_to_block` (original byte PC as decimal string -> block ID), `entry_block_id`, SHA256 hashes, and padding/split counts. `destinations.json` is a standalone copy of the manifest's `destinations` table; each record has `block_id`, `word_index` (0–7), `kind` (`direct`, `taken`, `not_taken`, `fallthrough`, `indirect`), `virtual_target` (null for indirect), and a resolved `target_block_id` for direct exits. An indirect exit instead carries `rs1` and signed `imm`. Every original instruction belongs to exactly one block. All block images, including NOP padding, are full 32 bytes; slots must be aligned to 32 bytes.
+The output is **not an executable ELF**. It contains:
+- `blocks.bin`: real eight-word, 32-byte, little-endian instruction images,
+  including rewritten exits and padding.
+- `data.bin`: unchanged initialized allocated data sections, restored at their
+  original VMAs by the packager.
+- `destinations.json`: exit descriptors indexed by block ID and word index.
+- `manifest.json` (`rv32im-trap-blocks-v1`): virtual entries, source PCs, emitted
+  words/exits, source-to-block map, initialized-data layout, counts and hashes.
 
-**Runtime ABI needed (not provided in P1):** install block `id` by copying exactly 32 bytes from `blocks.bin + 32*id` to executable physical SRAM slot `slot_base + 32*slot`; execute `fence.i` before fetching those bytes. Map original **virtual byte addresses** to IDs via `source_to_block`, but only transfer to a block's `virtual_entry`; an address inside a block must not be entered mid-block. Enter at the beginning of the installed slot. At an exit, the RV32 `ebreak` (word `0x00100073`) must trap in machine mode to a resident dispatcher. Resolve the trapped physical `mepc` to `(slot, word_index)` using `slot_base`, then find its exit record for that slot's **currently installed block ID**; do not resume the trap. For `indirect`, evaluate `(saved_gpr[rs1] + imm) & ~1` modulo 2^32 from the trap-frame registers. A direct exit uses its recorded virtual target; taken and not-taken **have distinct trap PCs** (not a flag in a register). Use the virtual target to locate/load a block, then set `mepc` to its current physical slot entry and `mret` with the original GPR state restored. A stale/unmapped indirect virtual target must fail, not jump to arbitrary data. Preserve all architectural state, including `ra`; direct `jal` and indirect `jalr` with `rd != 0` are rewritten as `lui rd, upper(virtual_pc+4); addi rd,rd,lower(virtual_pc+4); ebreak`. Conditional branches retain their condition registers and branch **locally +8 bytes** across the not-taken trap to the taken trap. Synthetic split/fallthrough exits also trap. The dispatcher and trap stack must remain resident outside overwritten slots; establish original data/stack/tohost mappings and keep original virtual PC values meaningful. Original `.text` is *storage only* and must not be fetched as executable code after startup. Cache eviction must update the slot->ID map before new traps can be serviced. P1 does not implement loader, trap handler, memory layout, physical relocation/dispatch, simulator decode invalidation, or a runnable transformed ELF; in particular there is no direct-chaining/patching yet.
+Exit kinds are direct/taken/not_taken/fallthrough/indirect. Known targets include
+resolved block IDs; indirect descriptors specify a base register and signed
+immediate. Only exact block entries may be entered, never a containing block's
+middle. Every source instruction belongs to one transformed block.
 
-**Restriction/failure policy:** linked little-endian ELF32 `ET_EXEC`, uncompressed RV32IM, exactly one aligned executable `.text`, symbols/branch targets aligned within `.text`, initialized allocated data preserved at original VMAs (aligned absolute words pointing into `.text` become CFG leaders), no remaining ELF relocation sections, no unsupported system/CSR/AMO/compressed instructions or out-of-text transfers. AUIPC is accepted only as adjacent `auipc rd,imm; addi rd,rd,imm` with no entry into the ADDI; both words are rebased into an absolute LUI+ADDI materialization, preserving the 32-bit result in any physical slot. Standalone AUIPC, unsupported PC-relative instruction forms and out-of-range or unaligned code pointers are rejected. Data containing **relative** code pointers cannot always be recognized in stripped post-link ELF; callers must not feed relative jump tables or hidden code pointers without relocation metadata or explicit auditing. The current FSM table contains absolute `.text` addresses, so all eight become CFG entries. `jalr rd,imm(rs1)` with `rd==rs1!=0` is rejected because preloading the virtual link would destroy its target. The four current benchmark ELFs can be transformed; this is not a claim they run under a manager. The manager must reject indirect targets that are not block entries. Dynamic code generation, exceptions/interrupts within cache blocks, arbitrary hidden code pointers, and address-dependent instruction/data semantics are not implemented. The strictness is intentional: **do not** claim an executable transformed ELF on these artifacts.
+A conditional branch becomes a local +8-byte branch across the not-taken trap to
+the taken trap; distinct trap PCs preserve the selected destination. A linked
+jump/call materializes `virtual_pc+4` with LUI/ADDI before its trap. Indirect targets
+use `(saved_gpr[rs1] + imm) & ~1`, wrapping to 32 bits. Virtual return addresses
+remain meaningful after caller-slot eviction.
 
-## Executable resident FIFO manager
+## Runtime packaging and chaining
 
-`python3 preprocessing/build_runtime.py benchmarks/fib.elf --out /tmp/fib-runtime --capacity 2`
-packages these images with a real resident RV32 manager. Run the resulting
-`runtime.elf` using MPACT-RiscV `--exit_on_tohost --output_dir=/tmp/fib-runtime`.
-See [`runtime/README.md`](../runtime/README.md) for the memory layout, trap/register
-invariants, dependencies and limits. Standalone block images remain non-executable; the packaged runtime is
-executable but does **not** implement direct chaining yet.
+```sh
+python3 preprocessing/build_runtime.py benchmarks/fib.elf \
+  --out /tmp/fib-runtime --capacity 8 --chain on
+simulator/mpact-riscv/bazel-bin/riscv/rv32g_sim --exit_on_tohost \
+  --fetch_timing=software --output_dir=/tmp/fib-runtime /tmp/fib-runtime/runtime.elf
+```
 
-`python3 preprocessing/run_runtime.py` captures a new immutable directory with
-four workloads × capacities 1, 2, 8, plus four original-ELF baseline controls.
-The runner requires the local `.tools` GCC setup and a built patched simulator.
-Compact reference outcomes/counters and tool/source versions are tracked in
-`results/reference/runtime/`. Full runtime captures stay local and ignored.
-The old metadata-only sweep, plotter, dependency files and results were removed;
-current Python tools use only the standard library.
+Use a new output directory; `--chain off` is the default. `--cc` or `RISCV_GCC`
+selects GCC, then PATH/local fallback. `build()` also accepts `chain=True/False`.
+The packager supplies the resident runtime, initialized data/BSS addresses and
+fixed memory regions. It does not place original executable text at its old VMA.
+Backing images occupy a distinct external `.backing` section with actual volatile
+word reads. `build.json` captures compiler/source hashes, mode and allocations.
 
-`python3 preprocessing/run_fetch_study.py --out results/raw/runtime-fetch-NEW-ID`
-compares original uncached fetch, the real runtime with external backing images,
-and modeled hardware caches. It records actual accesses once and analytically
-reprices their fixed counts over declared latencies; this does not alter native
-counters. See `simulator/TIMING.md` and `results/reference/fetch-timing/`.
+Initially every image has `ebreak` exits. The resident dispatcher resolves a
+physical trap PC to its current slot/block/word, preserves GPRs and returns through
+`mret`. When enabled, direct exits whose source survives target installation may
+be patched to a physical `jal x0`. Indirect exits still dispatch. Incoming links
+are restored before FIFO slot reuse; copied blocks reset their exits. Both code
+copies and link updates use `fence.i`. See `runtime/README.md` for the exact ABI,
+link scan, memory map and unsupported execution features.
+
+## Failure policy
+
+Input must be linked little-endian ELF32 ET_EXEC, uncompressed RV32IM with one
+aligned executable `.text`. Retained relocations, unsupported system/CSR/AMO or
+other encodings, out-of-text transfers and misaligned targets are rejected.
+Supported adjacent `auipc rd; addi rd,rd` address materializations are rebased to
+absolute LUI/ADDI with no independent entry into the ADDI. Standalone AUIPC and
+other unsupported PC-relative forms fail. `jalr rd,imm(rs1)` with `rd==rs1!=0`
+fails because writing the virtual link first would destroy its target.
+
+Initialized integer data and absolute code-pointer tables stay at their VMAs;
+aligned code pointers become block leaders (including FSM's switch table).
+Arbitrary relative tables or hidden pointers cannot always be inferred from
+post-link ELF: these are unsupported inputs, not universally detected constructs.
+Unknown dynamic targets fail rather than enter arbitrary code/data. Four benchmark
+ELFs transform, but this does not establish general compiler-output support.
+
+## Tests and experiments
+
+```sh
+python3 -m unittest discover -s preprocessing/tests -v
+python3 preprocessing/run_runtime.py --out results/raw/runtime-NEW-ID
+python3 preprocessing/run_fetch_study.py --out results/raw/runtime-fetch-NEW-ID
+python3 preprocessing/run_chaining_sweep.py results/raw/chaining-NEW-ID
+```
+
+The suite has 14 test methods; the chaining method runs 24 matched off/on
+executions. Set `RISCV_GCC` for local-only compilers, otherwise the chaining test
+may skip. Skips are not verification.
+
+The older runtime runner captures 16 unchained/control cases and expects the
+local `.tools` compiler. The fetch-study runner accepts compiler selection and
+records 40 actual cases plus 640 analytical latency repricings. The chaining
+runner uses a **positional** new output directory and records 24 actual cases at
+L=20/B=S=1; it does not itself sweep latency or rerun hardware-cache controls.
+See `simulator/TIMING.md` for accounting and known setup caveats.
+
+Compact summaries/versions/hashes are tracked in `results/reference/`; raw captures
+under `results/raw/runtime-*/` and `results/raw/chaining-*/` remain local and ignored.
+Preserve old captures and provenance instead of overwriting or relabeling them.

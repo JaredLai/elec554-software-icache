@@ -1,38 +1,49 @@
-# Executable RV32 Software Instruction Cache — Current Plan
+# Executable RV32 instruction cache — current plan
 
-The active, user-approved plan and checkpoint status live in
-[`plans/riscv-binary-preprocessing.md`](plans/riscv-binary-preprocessing.md).
-The former metadata-only Phase I implementation, data, plots and report were
-removed at the user's request. Historical decisions remain in Git and the
-append-only [`docs/project-log.md`](docs/project-log.md); they are not current
-implementation or report claims.
+Detailed scope/status: `plans/riscv-binary-preprocessing.md`.
+Fetch assumptions and experiments: `plans/fetch-timing.md` and `simulator/TIMING.md`.
+Historical decisions remain in the append-only `docs/project-log.md`.
 
-## Current status
-- P1: real post-link RV32IM ELF transformation complete; eight static/CLI tests.
-- P2: resident FIFO loader/trap dispatcher executes transformed SRAM blocks;
-  twelve workload/capacity configurations and four baseline controls pass.
-  Additional executable fixtures pass. Dynamic fetch-region and copy-count
-  checks now exist in the optional timing study; detailed entry/exit traces and
-  automatic manager hit/eviction-counter export remain open.
-- P3: direct exit patching/chaining and FIFO/flush unchaining pending.
-- P4: full matched optimization matrix and fresh-environment reproducibility checks pending. A seven-page IEEE report now documents the prototype, current native counts, conditional fetch estimates and remaining gaps.
+## Implemented and demonstrated
+- Restricted post-link RV32IM ELF rewriting into real eight-word images, virtual
+  return links, preserved initialized data and explicit rejection diagnostics.
+- Resident FIFO copying, machine-mode trap dispatch, GPR preservation, exact
+  indirect target checks and instruction-decode coherence through `fence.i`.
+- Optional direct `jal x0` chaining, source-survival checks and full-scan incoming
+  link restoration before slot reuse. Indirect jumps/returns remain unchained.
+- Address-based fetch/copy/patch observations and separate conditional latency
+  estimates, with per-run fetch intervals/retirement/copy/store validation.
+- Compact references for older execution controls, 40 unchained timing cases/640
+  analytical scenarios and 24 off/on chaining cases. The latter reproduced all
+  numerical records exactly on the existing development host.
+- Main now includes merged PR #1. The test suite passes 14 methods (including 24
+  chaining subcases), plus two standalone timing C++ tests.
 
-## Fetch-timing extension
+## Still open
+- Flush replacement and its matched chaining comparison.
+- Targeted exhaustive stale-link, branch-side, same-slot and displacement tests;
+  current workload PASS checks do not replace these coverage gates.
+- Detailed block-entry/exit/generation traces and manager hit/eviction/link-hit
+  export beyond aggregate fetch/copy/patch counters.
+- Efficient incoming-link bookkeeping/lookup; current all-slot/exit scan often
+  loses, particularly at small capacities and on qsort.
+- Fresh-install/WSL validation, robust bootstrap reruns for overlapping 0005/0006,
+  calibrated pipeline/memory/fence costs and hardware-area/energy evaluation.
 
-User-approved scope and results are in `plans/fetch-timing.md`: 40 actual matched
-executions and 640 analytical latency repricings, with native counts untouched,
-external backing-image placement and resident memory budgets. See
-`simulator/TIMING.md` for formulas and limitations. The report was updated in a separate commit.
+## Reporting and retention
 
-## Requirements to preserve
-Linux/Windows WSL, pinned MPACT-RiscV, reproducible scripts, compact tracked
-reference results/tool/source versions, local ignored full raw artifacts, and an
-append-only project log. No hardware timing/energy claims from native simulator
-instruction counts. Reject unsupported constructs rather than corrupt code.
-Do not push until the user authorizes publication.
+The eight-page report now includes direct-chain mechanics, patch-vs-copy
+accounting, matched benefits/regressions, per-workload interpretation and a
+fixed-assumption original/off/on/256-byte-hardware comparison. Keep estimates
+separate from native execution; do not claim original-paper near-parity or
+universal speedup. Compile normally with pdfLaTeX/VS Code, without Python.
 
-Final report: at least five IEEE conference pages; one-paragraph abstract;
-Ayaan Riaz (`akr6@rice.edu`, `akr6`), YinChuan Lai (`yl505@rice.edu`, `yl505`),
-Jared Lai (`jl668@rice.edu`, `jl668`), Rice affiliation; citations, public project
-link and explicit AI/agent-use discussion. Preserve the supplied IEEE template,
-proposal, rubric screenshot and preliminary report as source material.
+Keep source, compact reference CSVs/versions/hashes and report in Git. Full new
+raw captures stay local/ignored. Earlier PR raw blobs remain reachable because
+the PR was merged normally; tree cleanup is not history erasure. No force-push or
+history rewrite without explicit approval.
+
+Final report requirements: at least five IEEE conference pages; one-paragraph
+abstract; Ayaan Riaz (`akr6@rice.edu`, `akr6`), YinChuan Lai (`yl505@rice.edu`,
+`yl505`), Jared Lai (`jl668@rice.edu`, `jl668`), Rice affiliation; citations, public
+project link and explicit AI-use discussion. Preserve supplied source materials.

@@ -1,64 +1,89 @@
-# P2 executable FIFO prototype
+# Executable FIFO runtime with optional direct chaining
 
-Unlike Phase I's metadata-only observer or P1's standalone slot images, this
-manager **executes the transformed RV32 words after copying them into SRAM**.
-It is a post-link proof of execution, not yet Miller/Agarwal direct chaining.
+The resident RV32 manager copies transformed machine-code images from external
+backing storage into executable SRAM slots. `--chain off` (default) traps at every
+rewritten exit. `--chain on` allows eligible resident direct exits to bypass the
+manager through patched `jal x0` instructions.
 
-From repository root on Linux/WSL, after the documented compiler/simulator setup:
+From repository root, after compiler/benchmark/patched-simulator setup:
 
 ```sh
-python3 preprocessing/build_runtime.py benchmarks/fib.elf --out /tmp/fib-runtime --capacity 2
+python3 preprocessing/build_runtime.py benchmarks/fib.elf \
+  --out /tmp/fib-chained --capacity 8 --chain on
 simulator/mpact-riscv/bazel-bin/riscv/rv32g_sim --exit_on_tohost \
-  --output_dir=/tmp/fib-runtime /tmp/fib-runtime/runtime.elf
-python3 -m unittest discover -s preprocessing/tests -v
+  --fetch_timing=software --output_dir=/tmp/fib-chained /tmp/fib-chained/runtime.elf
 ```
 
-Choose a **new output directory**; the builder refuses to replace prior artifacts.
-`--cc PATH` or `RISCV_GCC` selects another bare-metal RISC-V GCC; otherwise PATH,
-then `.tools/usr/bin/riscv64-unknown-elf-gcc`, is used. Capacity is 1–1024 slots.
-Generated sources/linker script, `blocks.bin`, `data.bin`, destination/manifest
-JSON, ELF/map and `build.json` (command, hashes, compiler version) are retained
-locally. Captures under `results/raw/runtime-*/` are ignored; only compact
-reference summaries and tool/source versions under `results/reference/runtime/`
-are tracked in Git.
-An interrupted build leaves its directory for diagnosis rather than overwriting it.
+Choose a new directory. `--cc PATH` or `RISCV_GCC` selects GCC, then PATH/local
+fallback. Capacity is 1–1024 slots. `build.json` records chain mode, compiler/
+source hashes, linked regions and resident/slot/backing bytes. Full artifacts stay
+in ignored `results/raw/runtime-*/` or `results/raw/chaining-*/` captures; compact
+references are tracked under `results/reference/`.
 
-## Execution and safety
+## Unpatched execution and memory layout
 
-- Original initialized data and BSS keep their VMAs. The original application's
-  startup instructions establish its original stack/global pointer; their AUIPC
-  address materializations are rebased by P1. Original executable `.text` bytes
-  are **not** installed at their original virtual addresses.
-- Resident manager/tables/stacks start at `0x81000000`; 32-byte executable slots
-  start at `0x82000000`. Volatile backing instruction images occupy a separate
-  `.backing` section at `0x83000000`, so code-copy traffic can be measured. This prototype accepts only
-  audited applications in `0x80000000..0x80feffff`; stack placement must also be
-  audited. There is no enforced hardware memory protection. The optional
-  additive timing model distinguishes these regions without changing execution.
-- Every application exit is an actual machine-mode `ebreak` trap. Entry assembly
-  switches stacks using `mscratch`, saves all integer registers in a 128-byte
-  frame, and calls C. The C dispatcher identifies the current block and exit
-  from physical `mepc`, resolves virtual destinations, checks indirect targets
-  against **block entries**, and returns the target physical slot address.
-- A miss overwrites the next FIFO slot with eight actual instruction words,
-  updates residency and executes `fence.i`. The manager cannot evict itself;
-  virtual return addresses do not reference overwritten slots. Capacity 1 is
-  supported, including eviction of the block that just trapped.
-- The assembly restores all GPRs and uses `mret`; it does not resume after the
-  old exit trap. The MPACT `0004` patch supplies retirement-safe decode-cache
-  coherence. Application CSRs, interrupts, dynamic code generation and nested
-  traps are not supported. Interrupts must stay disabled.
-- Unexpected trap cause/address, non-exit words, or unknown indirect addresses
-  signal failure via original `tohost` and stop. Runtime failure codes are
-  10 bad block, 11 bad trap, 12 empty slot, 13 non-exit, 14 unknown indirect PC.
-  The manager requires a `tohost` symbol in original BSS.
+- Original initialized data and BSS retain their VMAs; transformed startup
+  establishes the original stack/global pointer. Original text is not installed
+  as executable application code at its original VMA. Supported address
+  materializations are rebased by the offline rewriter.
+- Resident manager/tables/state/two stacks start at `0x81000000`; 32-byte slots at
+  `0x82000000`; volatile source images in `.backing` at `0x83000000`. Application
+  map is restricted to `0x80000000..0x80feffff`, with stack placement audited.
+- An unpatched exit uses `ebreak`. Assembly swaps to a resident trap stack through
+  `mscratch`, saves integer GPRs in 128 bytes, and calls C. The dispatcher uses
+  physical `mepc` and current residency to select the original exit descriptor.
+- Direct targets are pre-resolved; indirect targets use saved GPRs and require an
+  exact virtual block entry. Calls materialize original virtual return addresses
+  before their exits, so reusing a caller's physical slot does not invalidate its
+  architectural return address.
+- A miss selects the next FIFO slot, installs eight words, updates residency and
+  executes `fence.i`. The manager/stacks are not evictable. Assembly restores GPRs,
+  sets `mepc` to the selected slot entry and uses `mret`.
 
-`runtime_dispatches`, `runtime_hits`, `runtime_loads`, `runtime_evictions`, and
-`runtime_failure` are resident diagnostic symbols, **not automatically exported
-by the simulator**. Simulator `.proto` native instruction/cycle counts include
-all executed loader/trap/lookup overhead. They are not hardware SRAM/DRAM timing
-measurements. The superseded metadata-only observer has been removed. Chaining
-and reverse-link invalidation remain pending. See `simulator/TIMING.md` for
-actual fetch/copy counters, estimated stalls and total resident memory accounting.
-The separate backing layout changed generated instructions; old checkpoint
-counts must not be silently mixed with the new timing-study counts.
+## Chaining and eviction safety
+
+After an unpatched direct exit dispatches, the manager installs/locates its target.
+Only if the source is still resident does it replace that exit's `ebreak` with a
+PC-relative `jal x0` to the target slot. Future traversals skip trap entry, register
+save/restore and lookup. This applies to known jump/call, taken/not-taken and
+synthetic fall-through destinations. Calls retain their preceding virtual-link
+instructions. Indirect exits/returns are not chained.
+
+`link_target[source_slot][exit_word]` tracks the target slot. Before overwriting a
+victim, `unlink_slot()` scans every slot's eight exit positions. Surviving incoming
+links to the victim are restored to `ebreak`; outgoing metadata of the victim is
+cleared and its bytes overwritten by the new block. Source-survival checking
+prevents patching an evicted source, including capacity-one replacement. Same-slot
+direct transfers may still chain. `runtime_chain_write` performs each patch or
+restoration as an actual `sw; fence.i` helper.
+
+This is a full `capacity × 8` scan, not the paper's optimized bookkeeping. It can
+cost more than the dispatch work it saves, including cases that create no links.
+An enabled cache is therefore not guaranteed faster than an unchained cache.
+
+## Counters, safety and limits
+
+`0004` provides retirement-safe decode-cache coherence; `0006` distinguishes slot
+stores by the executing helper PC. Timing output reports `copy_word_stores` and
+`chain_word_stores`, with total slot stores equal to their sum. Chain stores include
+both installation and restoration, not chain hits. Native instructions include
+actual patching, scans and fence instructions; additional pipeline/fence costs
+are not calibrated. See `simulator/TIMING.md`.
+
+Resident diagnostic symbols `runtime_dispatches`, `runtime_hits`, `runtime_loads`,
+`runtime_evictions`, `runtime_links_installed`, `runtime_links_removed` and failure
+state are not automatically exported; link symbols exist only when enabled.
+
+Unsupported: asynchronous interrupts/nested traps, arbitrary application CSRs,
+dynamic code generation, hidden relative pointers and flush replacement. No
+hardware execute protection or energy model is claimed. Unexpected traps and
+unknown indirect PCs fail through original `tohost` in BSS. Failure codes:
+10 bad block, 11 bad trap, 12 empty slot, 13 non-exit, 14 unknown indirect target,
+15 unencodable direct-link displacement.
+
+## Recorded outcome
+
+`results/reference/chaining/summary.csv` has 24 matched PASS runs; an independent
+rerun matched all counter/timing values. At eight slots and L=20/B=S=1, estimated
+chaining speedups vs off are fib 2.54x and matmul 2.23x; fsm is 3.1% slower and qsort
+2.31x slower. This is not a hardware-cache comparison or a universal optimization.

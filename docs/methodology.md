@@ -1,69 +1,99 @@
 # Executable-runtime methodology
 
-## Scope
-Post-link RV32IM ELF rewriting, not a pre-link relocatable-object rewriter.
-The transformer emits eight-word blocks with distinct trap exits, virtual return
-links and destination maps. The resident RV32 manager actually copies those words
-to FIFO SRAM slots, executes `fence.i`, dispatches machine-mode `ebreak` traps and
-restores application registers. Direct chaining is not yet implemented.
+## Implementation and comparisons
 
-The superseded metadata-only model, its sweep and report have been removed.
-Historical log entries describe that old work, not the current mechanism.
+The post-link RV32IM rewriter emits eight-word chunks, virtual links and exit
+metadata. The resident FIFO runtime copies words into SRAM, fences, and executes
+them. Unchained exits trap through a GPR-preserving dispatcher. Optional direct
+chaining patches a resident direct exit to `jal x0`; indirect targets/returns still
+trap. A full slot/exit scan restores incoming links before target-slot reuse.
+This is not the original paper's optimized invalidation scheme.
 
-## Reproduction and interpretation
-1. Follow root setup instructions; build benchmarks and the patched simulator.
-2. Run `python3 -m unittest discover -s preprocessing/tests -v` (13 tests when
-   required compiler/simulator tools are installed).
-3. Run `python3 preprocessing/run_runtime.py --out results/raw/runtime-NEW-ID`.
-   Never overwrite an earlier local capture. The runner currently requires the
-   local `.tools` GCC installation.
-4. Require PASS on stdout or stderr, exit 0 and a native `.proto` for each case.
-   Compare original workload checksums with transformed execution; unknown
-   indirect destinations and unsupported transforms must fail explicitly.
+Three reference sets must be kept distinct:
 
-The twelve transformed cases are four workloads × capacities 1/2/8; four controls
-execute the original ELFs. Native `num_instructions` and `num_cycles` include all
-executed manager/trap overhead. Here cycles equal instructions: there is no
-hardware SRAM/DRAM latency measurement. Keep upstream `--icache` unset.
+| Reference | Scope | Interpretation |
+|---|---|---|
+| `results/reference/runtime/` | Older executable checkpoint: 12 software cases + 4 originals | Historical native counts; before separate volatile backing layout |
+| `results/reference/fetch-timing/` | 40 actual unchained/uncached/hardware-model runs; 640 analytical rows | Conditional latency sensitivity, not 640 executions |
+| `results/reference/chaining/` | 24 actual matched FIFO off/on runs, plus exact numerical rerun | Chaining effect at L=20/B=S=1, not a new hardware comparison |
 
-Same binaries/configuration/inputs should give deterministic simulator counters;
-wall time, timestamps, paths and toolchain-dependent ELF hashes can vary. No
-repeated-identical-run variance study has yet been performed. Whole-file hashes
-include metadata; `preprocessing/elf_fingerprint.py` remains a shared utility for
-comparing entry point and ordered loadable segments independently of symbols.
+Do not mix old generated instruction counts, source hashes or compiler/layout
+versions. All benchmark inputs are fixed and checksum-checked; successful runs
+require PASS on either output stream, exit 0 and native statistics.
 
-## Evidence and limits
-Tracked `results/reference/runtime/` contains compact outcomes, ELF hashes,
-native counter values and capture-time tool/source versions. Full generated ELFs,
-images, maps, invocations, protos and logs are local ignored captures. The initial
-capture classified PASS-on-stderr incorrectly; the corrected reference is from
-`runtime-p2-20261214T195607Z`.
+## Reproduction
 
-PASS plus static inspection alone is not proof of exclusive SRAM instruction fetch.
-The optional timing study now counts dynamic fetches within exact manager-text
-and slot intervals and fails on violations; detailed entry/exit tracing and
-manager hit/eviction-counter export remain open. Fixed memory map,
-RWX segments, disabled interrupts, unsupported nested traps/CSRs and hidden
-relative code pointers are documented in `runtime/README.md` and
-`preprocessing/README.md`. Do not present these limitations as already solved.
-Append commands, observed failures/successes and AI contributions to the project
-log; generate new references from new captures rather than editing raw evidence.
+Use a fresh nested simulator checkout and the pinned patch stack through 0006.
+The bootstrap script cannot always recognize an already-applied overlapping
+0005/0006 stack; preserve old checkouts outside the project for upgrades rather
+than blindly resetting them. See `simulator/README.md`.
 
-## Conditional fetch-latency study
-`preprocessing/run_fetch_study.py` captures 40 actual executions and reprices their
-fixed access counts into 640 analytical scenarios. `simulator/TIMING.md` defines
-total versus additional cycles, cold LRU line fills, the sequential external-word
-buffer assumption and unmodeled effects. Estimates never replace native counters
-or change cycle CSRs; these are not measured hardware slowdowns.
+```sh
+bash benchmarks/build.sh
+python3 -m unittest discover -s preprocessing/tests -v
+python3 preprocessing/run_fetch_study.py --out results/raw/runtime-fetch-NEW-ID
+python3 preprocessing/run_chaining_sweep.py results/raw/chaining-NEW-ID
+```
 
-The software images now reside in separate external backing storage and use
-volatile word reads. Native counts consequently differ from the older executable
-checkpoint above. Current compact event counts, assumptions and sensitivity
-results are under `results/reference/fetch-timing/`. The full verified capture is
-local/ignored `results/raw/runtime-fetch-reference-20261214/`.
+Set `RISCV_GCC` if the compiler is not on PATH; the chaining test otherwise skips
+when only a local `.tools` compiler exists. There are 14 test methods, with 24
+execution subcases in the chaining method. Skips are not verification. Run both
+standalone timing C++ tests as documented under `simulator/`.
 
-Comparisons include uncached originals, equal-slot hardware data capacity, and a
-power-of-two hardware data capacity fitting within software resident-plus-slot
-bytes. Resident code/tables/state/two stacks are explicitly reported; hardware
-tag storage/control area, overlap, precise trap/fence costs and energy are not.
-Do not call byte-budget comparisons equal-area hardware comparisons.
+Capture only in new directories. Compact validated CSVs/versions/hashes are
+tracked; full generated images/ELFs/maps/logs/protos are local and ignored. The
+current tree has no raw tracked files, although the normal PR merge retained its
+earlier raw-artifact commits in Git history. No history rewrite was performed.
+
+## Counters and costs
+
+Native `num_instructions`/`num_cycles` include the actually executed manager,
+copying, link scans, patching, fences and trap entry/restoration. Native cycles
+happen to equal instructions here, not measured hardware memory latency. Extra
+estimates never change cycle CSRs or scheduling. Native caches/debugger/semihost
+combinations are rejected for the timing study.
+
+`simulator/TIMING.md` specifies total latency parameters L/B/S, the sequential
+external-word buffering assumption and blocking additive equations. Original
+application data and common manager data retain native costs. There is no pipeline
+overlap/contention, energy, calibrated trap/fence penalty or equal-hardware-area
+model. Resident code, descriptors/state and two stacks are additional to slots;
+hardware tag/control storage is excluded from byte-budget sensitivity cases.
+
+With 0006, actual scalar stores are classified by the executing helper PC:
+
+- `backing_words = copy_word_stores = 8 * backing_bursts`.
+- `slot_word_stores = copy_word_stores + chain_word_stores`.
+- Chain stores combine installation and restoration, **not hits**.
+- Every slot store gets the S-1 extra cost; its executed instruction is already native.
+
+Backing copies were unchanged between off/on for all matched cases. Application
+slot-fetch counts also match. These observations support separating copy traffic
+from manager/link work, but do not isolate precise scan versus dispatch instruction
+cost or prove identical dynamic CFG traces. Detailed manager diagnostic counters
+remain resident symbols, not automatically exported.
+
+## Reproducibility and interpretation
+
+The 24 chaining records and full timing JSON reproduced exactly after rebuilding
+the patched simulator on the existing host. Source hash sets matched. Runtime
+allocated sections matched in addresses/flags/types/sizes/alignment/content, but
+full ELF and simulator binary hashes differed; some ordinary load-image hashes
+also included differing embedded ELF header metadata. This is functional/numerical
+reproduction, not bit-identical builds, fresh-install or cross-platform validation.
+
+At eight slots and L=20/B=S=1, `C_off/C_on` is 2.54 for fib, 2.23 for matmul, 0.97
+for fsm and 0.43 for qsort. Values below one favor off. All one-/two-slot pairings
+lose with chaining. These are not `C_uncached/C_software`, and they do not establish
+hardware-cache parity. Avoid attributing differences to branch prediction or
+matrix-data caching, neither of which is modeled here.
+
+Per-run fetch intervals, retirement equality and copy/store checks fail on timing
+violations. They establish observed region use, not general execute protection,
+interrupt safety or exhaustive stale-link correctness. Unsupported cases include
+hidden relative code pointers, arbitrary application CSR/interrupt behavior and
+flush replacement. Preserve these limits in report conclusions.
+
+Append material changes/tests/AI contributions to the project log. Generate new
+references from new captures rather than editing raw observations or relabeling
+capture-time hashes as the current commit.
