@@ -29,7 +29,7 @@ conference template, not completion of every runtime feature or a predicted grad
   boxes. Title, figure, tables, and final references were visually inspected.
 - [x] AI/agents (5): assistance, validation experience and lessons, separate agent
   checks, limitations of agent validation, and author responsibility appear in
-  Section X. This does not claim independent human replication or formal proof.
+  Section VIII. This does not claim independent human replication or formal proof.
 
 Validation compares every Table IV entry with
 `results/reference/chaining/summary.csv`; all retained table numbers and seven

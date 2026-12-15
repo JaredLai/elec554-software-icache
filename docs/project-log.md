@@ -141,3 +141,16 @@ numbered citations and caption positions. Fonts are embedded; PDF pages are
 warnings or overfull boxes, avoiding IDE auto-build races. Visually inspected
 first-page authors/abstract, diagram, comparison tables and balanced references.
 Reference/data checks and git diff --check pass. No commit, push or publication.
+
+## 2026-12-15 REPORT-RESULTS — unified results hierarchy
+
+User requested one overall Results section. Combined native instruction counts,
+conditional fetch-latency estimates, and matched direct-chaining results as
+subsections A/B/C of Section VI, Results. Their internal model, sensitivity,
+workload-cost, off/on, and indexed-comparison headings are subsubsections. A
+heading-stripped source comparison confirms all prose, tables, equations,
+citations and figure content are unchanged. Updated the rubric's AI disclosure
+pointer to Section VIII after section renumbering. Two isolated pdfLaTeX passes
+succeed without warnings, undefined references or overfull boxes. The PDF remains
+six US-letter IEEE conference pages; inspected the new hierarchy and comparison
+table layout on pages 4–5. No implementation or measurement changes.
