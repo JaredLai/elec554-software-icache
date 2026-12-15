@@ -49,17 +49,22 @@ save/restore and lookup. This applies to known jump/call, taken/not-taken and
 synthetic fall-through destinations. Calls retain their preceding virtual-link
 instructions. Indirect exits/returns are not chained.
 
-`link_target[source_slot][exit_word]` tracks the target slot. Before overwriting a
-victim, `unlink_slot()` scans every slot's eight exit positions. Surviving incoming
-links to the victim are restored to `ebreak`; outgoing metadata of the victim is
-cleared and its bytes overwritten by the new block. Source-survival checking
-prevents patching an evicted source, including capacity-one replacement. Same-slot
-direct transfers may still chain. `runtime_chain_write` performs each patch or
-restoration as an actual `sw; fence.i` helper.
+Each physical exit has at most one link node, threaded into a doubly linked
+incoming list per target slot. An outgoing bitmask skips empty source slots.
+Before victim reuse, its outgoing nodes (including self-links) are discarded;
+then *only* surviving incoming nodes are restored to `ebreak` and removed. This
+costs O(8 + incoming links) for a linked victim, O(incoming links) with no
+outgoing links, instead of scanning every resident exit. An evicted source is
+never patched (including capacity one); same-slot direct transfers can chain.
+`runtime_chain_write` performs each patch/restoration as an actual `sw; fence.i`.
+Counters count removed links once per node; outgoing removals do not store.
 
-This is a full `capacity × 8` scan, not the paper's optimized bookkeeping. It can
-cost more than the dispatch work it saves, including cases that create no links.
-An enabled cache is therefore not guaranteed faster than an unchained cache.
+Dense block IDs map directly to resident slots, initialized to empty and cleared
+before reuse. A generated sorted `(virtual entry PC, block ID)` index uses exact
+binary search for indirect exits, rejecting mid-block addresses. Lookup costs are
+O(1) for resident blocks and O(log block count) for virtual entries; index/state
+live in resident memory. This is not the paper's one-backpointer scheme and a
+chain-enabled cache is still not guaranteed faster than unchained execution.
 
 ## Counters, safety and limits
 
@@ -69,6 +74,11 @@ stores by the executing helper PC. Timing output reports `copy_word_stores` and
 both installation and restoration, not chain hits. Native instructions include
 actual patching, scans and fence instructions; additional pipeline/fence costs
 are not calibrated. See `simulator/TIMING.md`.
+
+For native graph/index regression checks (no simulator), run
+`for n in 1 2 4 8; do gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-pointer-to-int-cast -DTEST_CAPACITY=$n -Iruntime/tests runtime/tests/manager_test.c -o /tmp/manager-test-$n && /tmp/manager-test-$n; done`.
+The executable workload/indirect tests require RV32 GCC, built MPACT and benchmark
+ELFs: `python3 -m unittest discover -s preprocessing/tests -v`.
 
 Resident diagnostic symbols `runtime_dispatches`, `runtime_hits`, `runtime_loads`,
 `runtime_evictions`, `runtime_links_installed`, `runtime_links_removed` and failure
@@ -82,6 +92,25 @@ unknown indirect PCs fail through original `tohost` in BSS. Failure codes:
 15 unencodable direct-link displacement.
 
 ## Recorded outcome
+
+A local matched comparison using the same copied MPACT simulator and RV32 GCC,
+with `--fetch_timing=software`, measured chained native instructions/cycles
+(MPACT reports equal values here). Baseline used the prior manager from Git HEAD,
+with its virtual-entry array reference adapted to the new generated index but
+still scanned linearly; both builds ran identical benchmark ELFs and passed:
+
+| Workload / slots | prior | indexed + linked lists | modeled cycles (prior → new) |
+| --- | ---: | ---: | ---: |
+| fib / 8 | 683678 | 645576 | 683925 → 645823 |
+| fsm / 8 | 130202 | 83195 | 132197 → 85190 |
+| qsort / 8 | 300056 | 177844 | 307257 → 185045 |
+| qsort / 2 | 198017 | 204513 | 206757 → 213253 |
+| fib / 1 | 3142994 | 2973903 | 3328700 → 3159609 |
+
+The optimized values above were rerun after adding the empty-outgoing-mask fast
+path; modeled values add the same measured transfer stalls as the matched
+baseline (copy/chain store counts unchanged in these runs). They are not a
+hardware measurement or a universal speedup: small capacities can regress.
 
 `results/reference/chaining/summary.csv` has 24 matched PASS runs; an independent
 rerun matched all counter/timing values. At eight slots and L=20/B=S=1, estimated

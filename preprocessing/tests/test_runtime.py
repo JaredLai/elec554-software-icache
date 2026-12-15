@@ -21,7 +21,7 @@ SIM = ROOT / 'simulator/mpact-riscv/bazel-bin/riscv/rv32g_sim'
 
 @unittest.skipUnless(Path(CC).is_file() and SIM.is_file(), 'RISC-V GCC and built MPACT simulator required')
 class RuntimeTests(unittest.TestCase):
-    def run_fixture(self, body, should_pass):
+    def run_fixture(self, body, should_pass, chain=False):
         with tempfile.TemporaryDirectory(prefix='rv32-runtime-test-') as directory:
             tmp = Path(directory)
             source = tmp / 'fixture.S'
@@ -39,7 +39,7 @@ tohost: .word 0
                             f'-Wl,-T,{ROOT / "benchmarks/link.ld"}', str(source), '-o', str(original)],
                            check=True, capture_output=True)
             output = tmp / 'runtime'
-            elf = build(original, output, 1, CC)
+            elf = build(original, output, 1, CC, chain=chain)
             run = subprocess.run([str(SIM), '--exit_on_tohost', f'--output_dir={output}', str(elf)],
                                  text=True, capture_output=True, timeout=30)
             self.assertEqual(run.returncode == 0, should_pass, run.stdout + run.stderr)
@@ -47,7 +47,7 @@ tohost: .word 0
                 self.assertIn('PASS', run.stdout + run.stderr)
             # Reusing an output directory must not silently replace prior evidence.
             with self.assertRaises(FileExistsError):
-                build(original, output, 1, CC)
+                build(original, output, 1, CC, chain=chain)
 
     def test_registers_virtual_link_and_capacity_one_eviction(self):
         # Every jump forces dispatch. Check caller and callee-saved registers,
@@ -91,6 +91,14 @@ fail:
   jr t0
 spin: j spin
 ''', False)
+
+    def test_unknown_indirect_with_chaining(self):
+        # Exact-entry lookup must still reject a middle-of-block JALR with links.
+        self.run_fixture('''
+  li t0, 0x80000004
+  jr t0
+spin: j spin
+''', False, chain=True)
 
 
 if __name__ == '__main__':
