@@ -80,7 +80,14 @@ static const volatile uint32_t block_images[BLOCK_COUNT][8]
 '''
     header += ',\n'.join('{' + ','.join(f'{w}u' for w in b['words']) + '}' for b in manifest['blocks'])
     header += '\n};\nstatic const struct Exit exits[BLOCK_COUNT][8] = {\n' + ',\n'.join(rows) + '\n};\n'
-    header += 'static const uint32_t virtual_entries[BLOCK_COUNT] = {' + ','.join(f"{b['virtual_entry']}u" for b in manifest['blocks']) + '};\n'
+    # Sorted exact-entry index supports bounded binary search for indirect JALR.
+    # Preserve block IDs independently of address order.
+    entries = sorted((b['virtual_entry'], b['id']) for b in manifest['blocks'])
+    if len({pc for pc, _ in entries}) != len(entries):
+        raise Unsupported('duplicate virtual block entry')
+    header += 'struct VirtualEntry { uint32_t pc, block; };\n'
+    header += 'static const struct VirtualEntry virtual_entry_index[BLOCK_COUNT] = {'
+    header += ','.join(f'{{{pc}u,{block}u}}' for pc, block in entries) + '};\n'
     (out / 'image.h').write_text(header)
     assembly, layout = [], []
     # Embed bytes directly to avoid absolute-path .incbin dependencies in the
