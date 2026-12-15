@@ -23,65 +23,51 @@
 \maketitle
 
 \begin{abstract}
-We implement a software-managed instruction cache for linked RV32IM programs on MPACT-RiscV. When code exceeds instruction SRAM capacity, block relocation must preserve branch and return behavior. Runtime overhead can outweigh transfer savings. Our transformer produces fixed-size blocks, and a resident FIFO manager installs them in SRAM slots. The manager patches eligible exits to jump directly to resident targets while preserving virtual return addresses. A block-to-slot map eliminates residency scans, an exact-entry index resolves indirect targets, and per-target link lists restrict eviction work to affected exits. The indexed manager reduces native instruction counts in four of five matched simulator comparisons against a linear-scan manager. At eight slots, counts decrease by 5.6\% for fib, 36.1\% for fsm, and 40.7\% for qsort. One-slot fib decreases by 5.4\%; two-slot qsort increases by 3.3\%. With a modeled 20-cycle external first-word latency and one-cycle sequential and SRAM latencies, eight-slot estimated cycles decrease from 132,197 to 85,190 for fsm and from 307,257 to 185,045 for qsort. These comparisons evaluate combined changes without isolating individual contributions or establishing gains over uncached execution or hardware caching. Hardware timing, energy evaluation, interrupts, flush replacement, and exhaustive stale-link validation remain future work.
+We implement a software-managed instruction cache for linked RV32IM programs on MPACT-RiscV. The transformer produces fixed-size blocks, and a resident FIFO manager installs them in SRAM while preserving control flow and virtual return addresses. Direct chaining bypasses dispatch for eligible resident targets. A block-to-slot map, exact-entry index, and per-target link lists reduce lookup and eviction work. Against a scan-based baseline, these features reduce native instruction counts in four of five matched simulator comparisons. At eight slots, reductions reach 5.6\% for fib, 36.1\% for fsm, and 40.7\% for qsort. One-slot fib improves by 5.4\%, whereas two-slot qsort increases by 3.3\%. A separate 24-run baseline comparison shows that chaining benefits fib and matmul at eight slots but increases estimated cycles for all one- and two-slot cases. These results expose the tradeoff between dispatch savings and maintenance overhead. Fetch-latency estimates depend on buffering and memory-latency assumptions; they do not establish hardware-cache parity. Hardware timing, energy evaluation, and exhaustive stale-link validation remain future work.
 \end{abstract}
 \begin{IEEEkeywords}
 RISC-V, instruction cache, scratchpad memory, binary rewriting, runtime systems
 \end{IEEEkeywords}
 
 \section{Introduction}
-Software-managed instruction memory replaces cache hardware with software code placement. When a program exceeds the available capacity, the runtime loads blocks as execution moves between them. Relocation changes PC-relative branch targets, replacement can invalidate physical return addresses, and simulators may retain decoded instructions after code bytes change. Correct execution requires control-flow preservation and instruction-stream coherence.
+Software-managed instruction memory replaces cache hardware with software code placement. When a program exceeds SRAM capacity, the runtime loads blocks as execution moves between them. Relocation changes PC-relative branch targets, replacement can invalidate physical return addresses, and simulators may retain decoded instructions after code bytes change. Correct execution therefore requires control-flow preservation and instruction-stream coherence.
 
-We use offline block transformation and software-managed loading to execute code from bounded instruction memory~\cite{miller}. A resident dispatcher resolves transfers between relocated blocks. Direct chaining reduces repeated dispatch, while indexed lookup and per-target link lists address lookup and eviction overhead.
+We use offline block transformation and software-managed loading to execute code from bounded instruction memory~\cite{miller}. A resident FIFO dispatcher resolves transfers, preserves application registers, and replaces blocks. Direct chaining bypasses repeated dispatch; indexed lookup and per-target link lists reduce lookup and eviction overhead.
 
-We evaluate whether the transformer preserves control flow and supported data references when converting restricted linked RV32 programs into fixed-size relocatable blocks. We also test register preservation and replacement at a capacity of one slot. Performance evaluation quantifies native instruction overhead and identifies the modeled fetch latencies at which transfer savings offset that overhead.
-
-Executable tests, access counts, and matched comparisons of uncached execution, software caching, and modeled hardware caching address these questions under the stated assumptions. The cycle estimates apply the stated latency assumptions to simulated accesses.
-
-We provide an offline RV32IM transformer, a resident FIFO dispatcher with indexed lookup and optional chaining, and a simulator patch for coherence after \texttt{fence.i}. Software-cache runs execute transformed instructions through the RV32 manager; original-ELF controls omit it. The repository at \url{https://github.com/JaredLai/elec554-software-icache} contains source, compact references, and the report. We regenerate full artifacts locally.
+We evaluate control-flow and data-reference preservation, replacement with one slot, and the conditions under which transfer savings offset runtime overhead. Executable tests establish behavior for supported inputs. Matched simulator comparisons quantify native instructions, and an analytical latency model estimates fetch costs. Together, these measurements identify when chaining helps and when maintenance dominates.
 
 \section{Background and Scope}
-\subsection{Relationship to software instruction caching}
-The design separates original program addresses from installed slot addresses. The transformer splits and pads blocks, rewrites transfers, and supplies destination metadata to the runtime~\cite{miller}. We use \emph{virtual address} to denote an original instruction address, independently of virtual-memory translation. Returns retain these addresses; the dispatcher resolves each target to the slot containing its block.
+The design separates original instruction addresses, termed \emph{virtual addresses}, from installed slot addresses. This naming is independent of virtual-memory translation. The transformer splits and pads blocks, rewrites transfers, and supplies destination metadata~\cite{miller}. Returns retain virtual addresses, which the dispatcher resolves to resident slots.
 
-The transformer operates on \emph{linked ELF executables}, whose resolved references may lack relocation records. This limits detection of hidden address dependencies. The runtime dispatches through machine-mode \texttt{ebreak} traps. Without chaining, every exit traps; with chaining, eligible direct exits can bypass the manager. Indirect jumps and returns still trap.
+We transform linked ELF executables and dispatch through machine-mode \texttt{ebreak} traps. Resolved references may lack relocation records, limiting detection of hidden address dependencies. Eligible direct exits can chain; indirect jumps and returns trap. We evaluate FIFO replacement within an integer execution model that excludes interrupts, nested traps, arbitrary application CSR use, and dynamic code generation.
 
-We evaluate FIFO replacement. The execution model excludes interrupts, arbitrary application CSR use, nested traps, and dynamic code generation. A flush-policy comparison remains future work.
-
-We measure simulator instruction counts, including manager execution, to quantify the cost of trap-based dispatch and software replacement. Per-target link lists restrict eviction work to affected exits, but incoming-link count still determines maintenance cost.
-
-\subsection{Execution platform}
-We use Google's MPACT-RiscV RV32 simulator and MPACT-Sim~\cite{mpact,mpactsim}, pinned to upstream commit \texttt{f221ddf1b7b7}. The repository records the full commit ID, Bazel lock, and patches. The build uses Bazel 8.6.0 and MPACT-Sim 1.0.3. We generated the reference captures with RISC-V bare-metal GCC 14.2.0 and Python 3.13.3. Compatibility patches modify upstream floating-point build settings and assembly constraints; the workloads use only integer RV32IM instructions.
-
-MPACT loads ELFs, executes instructions, handles machine traps, caches decoded instructions, and exports native text-protobuf statistics. We disable its optional hardware instruction-cache model. SRAM and backing storage occupy designated regions of flat simulated memory, without separate timing or execute protection. Native cycles equal instruction counts in these captures; the latency model accounts for memory costs separately.
+We use Google's MPACT-RiscV RV32 simulator and MPACT-Sim~\cite{mpact,mpactsim}, pinned to commit \texttt{f221ddf1b7b7}. The repository records tool versions and compatibility patches. SRAM and backing storage occupy designated regions of flat simulated memory, without separate timing or execute protection. Native cycles equal instruction counts; we account for memory latency separately.
 
 \section{Offline Transformation}
 \subsection{Input validation and block construction}
-The transformer produces eight-word block images from restricted linked ELFs. It accepts little-endian ELF32 \texttt{ET\_EXEC} binaries for uncompressed RV32IM with one aligned executable \texttt{.text} section. It decodes supported instructions and identifies block entries from symbols, static targets, and fall-through locations after transfers. It splits long ranges and pads each image to eight 32-bit words, including exits and NOPs. The resulting images contain rewritten basic-block chunks with boundaries determined during transformation.
+The transformer accepts little-endian ELF32 \texttt{ET\_EXEC} binaries for uncompressed RV32IM with one aligned executable \texttt{.text} section. It identifies block entries from symbols, static targets, and transfer fall-through locations, then splits long ranges and pads each image to eight 32-bit words, including exits and NOPs. Blocks follow rewritten control flow rather than aligned slices of the original text.
 
-The output consists of \texttt{blocks.bin}, initialized-data bytes, a destination table, and a JSON manifest. The manifest records each block's virtual entry, source addresses, emitted words, exits, hashes, and source-to-block mapping. A block ID and word position identify each exit. A packager links these images and descriptors with the resident manager to produce an executable ELF.
-
-Transformation produces 14 blocks for fib, 20 for fsm, 20 for matmul, and 30 for qsort. Their images occupy 448, 640, 640, and 960 bytes, respectively, including rewritten instructions and padding. These sizes exclude application data, descriptors, residency state, and the manager.
+The output comprises block images, initialized data, destination descriptors, and a manifest mapping source addresses to emitted blocks. A block ID and word position identify each exit. A packager links these artifacts with the resident manager. Fib, fsm, matmul, and qsort produce 14, 20, 20, and 30 blocks, respectively; these image sizes exclude runtime metadata and application data.
 
 \subsection{Direct, conditional, and indirect transfers}
-Rewritten calls preserve virtual return addresses across slot replacement. A direct jump without a link becomes a trap with a fixed target descriptor. For a call, the transformer first loads the following instruction's original address into the link register with LUI/ADDI, then emits a trap. This two-word address sequence is independent of slot placement, so the return identifies the original continuation.
+A direct jump without a link becomes a trap with a fixed destination descriptor. For calls, LUI/ADDI first loads the following instruction's original address into the link register. This virtual return address remains valid after slot replacement.
 
-Conditional branches retain their condition registers and branch locally within the image. An eight-byte offset directs a false condition to the first trap and a true condition to the second. The two trap PCs identify the destinations without reserving an application register as a flag. Split and fall-through chunks receive separate exit descriptors.
+Conditional branches retain their condition registers and branch locally. An eight-byte offset directs a false condition to the first trap and a true condition to the second. Their PCs identify the destinations without reserving an application register. Split and fall-through chunks receive separate exit descriptors.
 
-For an indirect exit, the descriptor records the original base register and signed immediate. At dispatch the manager computes
+For indirect exits, the descriptor records the base register and signed immediate. The dispatcher computes
 \begin{equation}
  v = (R[r_s] + \operatorname{imm}) \mathbin{\&} \mathtt{0xfffffffe},
 \end{equation}
-with 32-bit wrapping and bit-zero clearing as specified by JALR~\cite{riscv}. A generated, address-sorted index maps exact virtual entries to block IDs. Binary search rejects targets inside a block because restarting the containing block could reexecute instructions. The transformer also rejects JALR instructions whose nonzero link register equals the base register: preloading the virtual link would overwrite the target before dispatch.
+with 32-bit wrapping and JALR bit-zero clearing~\cite{riscv}. An address-sorted index maps exact virtual entries to block IDs. Binary search rejects interior targets because restarting a containing block could reexecute instructions. The transformer also rejects JALR instructions whose nonzero link register equals the base register: preloading the virtual link would overwrite the target.
 
 \subsection{Data and address-dependent instructions}
-We preserve initialized allocated sections byte-for-byte at their original addresses, including qsort's array and fsm's absolute-pointer switch table. Aligned data words that point into text define additional block entries, placing switch targets on block boundaries. During packaging, we recover BSS ranges and the original \texttt{tohost} address from the ELF. Startup restores the application's original stack and global pointer.
+Initialized allocated sections retain their bytes and original addresses, preserving qsort's array and fsm's absolute-pointer switch table. Aligned data words pointing into text define additional block entries. Packaging recovers BSS ranges and \texttt{tohost}; startup restores the application's stack and global pointer.
 
-We replace supported adjacent AUIPC/ADDI address pairs with absolute LUI/ADDI pairs that produce the same 32-bit result. An unchanged AUIPC would instead depend on the slot PC. The transformer rejects standalone AUIPC, unsupported system encodings, retained relocations, unaligned targets, and unsupported transfers. Relative jump tables and hidden pointers that cannot be reliably inferred from stripped linked code remain outside the supported input set.
+Supported adjacent AUIPC/ADDI pairs become absolute LUI/ADDI pairs with the same 32-bit result. Standalone AUIPC would depend on slot placement and is rejected, as are unsupported system encodings, retained relocations, unaligned targets, and unsupported transfers. Relative jump tables and hidden pointers that cannot be reliably inferred remain outside the accepted input set.
 
 \section{Resident Execution and Coherence}
 \subsection{Memory layout and lookup}
-The manager executes outside the evictable slots (Figure~\ref{fig:flow}). Manager code, descriptors, and two stacks begin at \texttt{0x81000000}. The 32-byte-aligned slots begin at \texttt{0x82000000}, and backing images begin at \texttt{0x83000000}. Volatile word loads ensure that block copying reads the backing region. Explicit checks restrict the supported application map to addresses below the resident region; we audit original stack placement separately. The packager omits original text from its original addresses.
+Manager code, descriptors, and stacks reside outside the evictable slots (Fig.~\ref{fig:flow}). Slots are 32-byte aligned, and volatile loads copy images from a separate backing region. Checks restrict application regions, and we audit stack placement separately. The packager omits original text from its original addresses.
 
 \begin{figure*}[t]
 \centering
@@ -117,7 +103,7 @@ The manager executes outside the evictable slots (Figure~\ref{fig:flow}). Manage
 \draw[flow] ([yshift=2mm]execute.east) -- (11.2,-1.3) --
   node[right,align=left,text width=2.3cm] {Patched direct exit\\\texttt{jal x0}\\(chaining on)}
   (11.2,-1.9) -- ([yshift=-2mm]execute.east);
-\draw[flow] (execute) -- node[right,fill=white,inner sep=2pt,font=\scriptsize]
+\draw[flow] (execute) -- node[right,fill=white,inner sep=2pt,font=\footnotesize]
   {Unpatched: \texttt{ebreak}} (trap);
 \draw[flow] (trap) -- (resident);
 \draw[flow] (resident) -- node[right,fill=white,inner sep=2pt] {Hit: no copy} (patch);
@@ -131,55 +117,47 @@ The manager executes outside the evictable slots (Figure~\ref{fig:flow}). Manage
 \label{fig:flow}
 \end{figure*}
 
-A dense reverse map resolves block IDs to resident slots without scanning. On a miss, the manager selects the next FIFO slot, clears the evicted block's mapping, copies eight words, records the new mapping, and synchronizes instruction fetch. The FIFO pointer advances only on installation. The map requires one resident word per block and eliminates the capacity-dependent hit scan. Replacement and trap processing retain their execution costs.
+A dense block-to-slot map checks residency without scanning and requires one resident word per block. On a miss, the manager selects the next FIFO slot, clears the victim's mapping, copies eight words, records the new mapping, and synchronizes fetch. The FIFO pointer advances only on installation.
 
-The manager can replace the block in the slot that triggered a trap. It resolves the trap site and descriptor before copying, executes from resident code and stacks, and preserves application links as virtual addresses. With chaining enabled, it restores incoming exits from surviving sources to traps before reusing their target slot. A one-slot miss that evicts the source prevents patching that source; same-slot direct transfers remain eligible for chaining. The tested executions pass, while targeted stale-link validation remains future work.
+The manager resolves the trap site and descriptor before copying, so it can replace the source slot safely. Resident code and stacks remain available, and application links retain virtual addresses. Before target-slot reuse, the manager restores incoming exits from surviving sources to traps. If installation evicts the source, the manager does not patch it; same-slot direct transfers remain eligible.
 
 \subsection{Direct chaining and incoming-link restoration}
-Chaining replaces eligible exit traps with jumps to resident target slots. The manager records the target slot for each patched source-slot/exit-word pair. After an unpatched direct exit, it resolves the target and locates or installs its block. If the source remains resident, the manager replaces that exit's \texttt{ebreak} with a PC-relative \texttt{jal x0}. Subsequent traversals bypass the trap, register save and restore, and lookup. Eligible exits include known conditional outcomes, synthetic fall-throughs, direct jumps, and calls. Calls set their virtual link before the exit; indirect exits continue to trap.
+After an unpatched direct exit, the manager locates or installs its target. If the source survives, it replaces the exit's \texttt{ebreak} with a PC-relative \texttt{jal x0}. Subsequent traversals bypass the trap, register preservation, and lookup. Eligible exits include known conditional outcomes, synthetic fall-throughs, jumps, and calls. Calls retain their virtual-link instructions; indirect exits continue to trap.
 
-Eviction processes links attached to the victim rather than scanning all resident exits. Each physical exit has one node in a doubly linked incoming list for its target slot. A per-slot outgoing bitmask skips sources without outgoing links. Before slot reuse, the manager removes the victim's outgoing links, including self-links, without restoring instructions that copying will overwrite. It then restores incoming links from surviving sources to \texttt{ebreak}. The \texttt{runtime\_chain\_write} helper stores each installed or restored instruction and executes \texttt{fence.i}. Removing an outgoing node takes constant time.
+Each patched physical exit has one node in its target slot's doubly linked incoming list. A per-slot outgoing bitmask skips sources without links. Before reuse, the manager discards the victim's outgoing nodes, including self-links, without restoring instructions that copying will overwrite. It then restores incoming links from surviving sources to \texttt{ebreak}. Each installed or restored instruction requires a store and \texttt{fence.i}.
 
-Victim processing examines at most eight outgoing positions plus the victim's incoming links. The list heads, masks, targets, and list pointers require resident memory. Maintenance cost grows with incoming-link count and can outweigh dispatch savings.
+Removing a node takes constant time. Victim processing examines at most eight outgoing positions plus the victim's incoming links. The lists require resident memory, and maintenance costs can outweigh dispatch savings.
 
 \subsection{Trap-frame correctness}
-Trap entry preserves application integer registers across dispatch. RISC-V exposes the exception PC and cause in \texttt{mepc} and \texttt{mcause}; \texttt{mret} resumes at the selected PC~\cite{privileged}. Entry assembly swaps the application stack pointer for a resident trap stack through \texttt{mscratch}, allocates a 128-byte frame, and saves every integer register value. It explicitly records zero for x0. It recovers the original stack pointer from \texttt{mscratch} and saves the temporary register before reuse.
-
-The C dispatcher receives the register frame, trap PC, and cause. It checks for a breakpoint inside a slot, finds the installed block and word, and rejects traps at non-exit words or empty slots. It resolves the destination before installing the next block. Assembly then sets \texttt{mepc} to the new slot entry, restores registers and the application stack pointer, and runs \texttt{mret}. Manager C calls must not overwrite the application's link-register value.
-
-The trap frame preserves integer registers within the restricted execution model. The runtime excludes application exceptions, asynchronous interrupts, nested traps, and arbitrary privilege or CSR state transitions. Supporting those behaviors requires context management beyond the saved GPR frame.
+Trap entry swaps the application stack for a resident trap stack through \texttt{mscratch} and saves the integer registers in a 128-byte frame. The dispatcher receives that frame, \texttt{mepc}, and \texttt{mcause}~\cite{privileged}. It rejects non-breakpoint traps, empty slots, and non-exit words, then resolves the destination before installation. Assembly sets \texttt{mepc} to the target slot entry, restores registers and the application stack, and executes \texttt{mret}. This preserves integer state within the restricted trap model.
 
 \subsection{Instruction-stream synchronization}
-We invalidate decoded instructions after \texttt{fence.i} retires. Stores alone leave stale decoded words in the simulator. To implement instruction-stream synchronization, our patch sets a pending-fence bit and clears the decoded cache in the top-level execution path before the next fetch. Deferring invalidation avoids releasing the decoded object while its fence handler is still executing.
+The runtime issues \texttt{fence.i} with a compiler memory barrier after installation and instruction patching. RISC-V requires this synchronization between local stores and instruction fetch~\cite{zifencei}. Our simulator patch sets a pending-fence bit and clears decoded instructions after the fence retires, before the next fetch. Deferring invalidation avoids releasing the decoded object while its handler executes.
 
-After installation, the runtime issues \texttt{fence.i} with a compiler memory barrier. RISC-V specifies this instruction to synchronize instruction fetch with earlier local stores~\cite{zifencei}; our patch applies that rule to the simulator's decoded cache. A fixture executes an instruction, overwrites it, fences, and executes the same address again. The fixture passes with the fence and fails when a NOP replaces it, demonstrating simulator coherence. The test does not measure hardware fence latency.
+A fixture executes an instruction, overwrites it, fences, and executes the same address again. It passes with the fence and fails when a NOP replaces it, demonstrating simulator coherence without measuring hardware fence latency.
 
 \section{Experimental Method}
 \subsection{Workloads and controls}
-Four fixed-input bare-metal programs exercise the runtime without libc or input files. Matmul multiplies small matrices and verifies a result of 4200. Qsort sorts 24 fixed elements and verifies a rolling hash of 1,352,992,780. Fib executes six recursive fib(12) calls and verifies a result of 864. Fsm executes 120 transitions across eight states and verifies a result of 2,682,535,683.
+Four fixed-input bare-metal programs exercise loops, recursion, returns, initialized arrays, and indirect dispatch. Matmul checks a matrix-product result of 4200. Qsort sorts 24 elements and checks a rolling hash of 1,352,992,780. Fib executes six fib(12) calls and checks 864. Fsm performs 120 transitions across eight states and checks 2,682,535,683. Each reports through \texttt{tohost}.
 
-These workloads exercise loops, recursion, returns, initialized arrays, and an absolute-pointer jump table. Their fixed inputs provide targeted coverage of runtime behavior, with limited representation of embedded applications.
+A scan-based baseline uses linear residency and indirect-entry lookup and full-scan link restoration. Its costs motivate the block map, exact-entry index, and per-target link lists. We evaluate the baseline at one, two, and eight slots (32, 64, and 256 evictable bytes). Twelve unchained software runs, four uncached originals, and twenty-four hardware-cache controls yield forty timing cases. Hardware controls match either slot bytes or the resident-plus-slot byte budget.
 
-Each application validates its result and reports through \texttt{tohost}. We use a scan-based baseline with linear residency and indirect-entry lookup and full-scan link restoration to quantify the overhead that motivates indexing and per-target link lists. The unchained baseline study evaluates four programs at one, two, and eight slots (32, 64, and 256 evictable bytes). Four uncached originals and twenty-four hardware-cache cases provide equal-slot and resident-plus-slot byte-budget controls, yielding forty executions. A matched baseline study evaluates each program and capacity with chaining disabled and enabled, yielding twenty-four executions at external first-word latency 20 and sequential and SRAM latencies 1. These studies characterize dispatch and link-maintenance costs; their software totals apply to the scan-based baseline.
+A 24-run baseline study pairs chaining off and on for every benchmark and capacity at external first-word latency 20 and sequential and SRAM latencies 1. A separate five-case comparison evaluates indexed lookup and link lists against scans with benchmark ELFs, simulator, and capacity fixed. This comparison shares a generated entry index that the baseline searches linearly. The full chaining matrix and five-case comparison are distinct captures.
 
-A five-case comparison evaluates the indexed manager against the scan-based baseline with benchmark ELFs, simulator, and slot capacity fixed. Software footprint includes resident code, tables, and stacks; hardware budgets exclude tags and control storage. The budgets therefore compare storage bytes without establishing equal silicon area.
+We accept runs only when they exit zero, print PASS, and produce native statistics. Capture directories retain commands, hashes, maps, output, and counters. Software budgets include resident code, tables, and stacks; hardware budgets exclude tags and control storage, so byte matching does not establish equal silicon area.
 
-We accept a run only when it exits with status zero, prints PASS, and produces native statistics. Capture directories retain commands, tool, source, and image hashes, output, maps, and counters. Validated references remain separate from development runs.
+\subsection{Validation and reproducibility}
+Transformer and executable tests cover emitted instructions, virtual links, address rebasing, data preservation, one-slot register and return behavior, and invalid indirect targets. Timing tests check count equality with timing enabled and disabled, copy accounting, formulas, and invalid configurations. Twenty-four indexed-manager subcases exercise chaining off and on across the four workloads and three capacities.
 
-\subsection{Tests and reproducibility boundaries}
-All fifteen Python test methods pass with the compiler and simulator available. Eight transformer tests cover emitted words, virtual links, rebasing, data, CLI output, and rejection. Three execution tests cover one-slot register and return preservation and rejection of unknown indirect targets, including with chaining enabled. Three timing tests cover native-count equality with timing enabled and disabled, external copying, model formulas, and invalid regions and configurations. One method runs twenty-four indexed-manager subcases with chaining disabled and enabled across four workloads and three capacities.
+Native graph tests check slot maps, exact entries, self-links, incoming fan-in, and outgoing removals through 5,000-step replacement sequences at capacities 1, 2, 4, and 8. Simulator C++ tests cover cache behavior, bursts, region rejection, and separate copy and link-store accounting. These checks address metadata consistency and execution behavior without calibrating RV32 trap timing.
 
-We ran the suite with \texttt{RISCV\_GCC} set to the available toolchain; the chaining method skips when this variable is unset. A native C graph/index test also passed at capacities 1, 2, 4, and 8. Its 5,000-step replacement sequences check incoming and outgoing link lists, self-links, removals, slot maps, and exact indirect entries. Two separate simulator C++ tests check cold, conflict, and LRU behavior, bursts, region rejection, and accounting for copies and link stores. The native graph tests evaluate metadata consistency without exercising RV32 trap timing.
-
-Access and sensitivity references reside in \path{results/reference/fetch-timing/}; chaining records reside in \path{results/reference/chaining/}. These references document the scan-based baseline. Source hashes identify the measured code. Repeated executions reproduce all twenty-four chaining summaries and timing JSON files, and allocated runtime sections match despite differences in ELF and simulator hashes. This establishes numerical reproducibility on one host. Fresh-install validation and a full indexed-manager timing matrix remain open; indexed-manager tests verify PASS and native counts.
-
-The reproduction does not quantify identical-build variance. Fixed binaries, configurations, and inputs should produce deterministic counters; elapsed time, paths, and ELF metadata can vary. Our load-image utility excludes symbols, and allocated-section comparisons account for embedded header differences.
+All fifteen Python methods pass with the required compiler and simulator. Repeated baseline executions reproduce all twenty-four chaining summaries and timing JSON files on one host. Allocated sections match despite differing ELF and simulator hashes; this establishes numerical reproducibility, not identical builds or fresh-install validation. Full reproduction instructions and provenance reside with the artifacts.
 
 \section{Results and Interpretation}
 \begin{table}[t]
 \caption{Unchained scan-based baseline instruction counts (all runs PASS). Counts include the resident manager.}
 \label{tab:instructions}
-\centering\scriptsize
+\centering\footnotesize
 \begin{tabular}{lrrrr}
 \hline
 Workload & Original & 1 slot & 2 slots & 8 slots \\
@@ -191,61 +169,43 @@ qsort & 2,016 & 112,837 & 114,469 & 125,988 \\
 \hline
 \end{tabular}
 \end{table}
-\begin{table}[t]
-\caption{Native instruction expansion relative to each original ELF, $I_{\mathrm{runtime}}/I_{\mathrm{original}}$. Memory-latency costs are excluded.}
-\label{tab:ratios}
-\centering\small
-\begin{tabular}{lrrr}
-\hline
-Workload & 1 slot & 2 slots & 8 slots \\
-\hline
-fib & 57.07 & 49.10 & 43.57 \\
-fsm & 66.33 & 67.73 & 55.42 \\
-matmul & 63.15 & 50.78 & 48.93 \\
-qsort & 55.97 & 56.78 & 62.49 \\
-\hline
-\end{tabular}
-\end{table}
-All forty unchained baseline timing cases pass the region and copy checks. Table~\ref{tab:instructions} reports native counts for twelve software configurations and four original programs; Table~\ref{tab:ratios} reports instruction expansion. Native cycles equal instructions in these runs. We account for estimated memory stalls separately from native counters.
 
-We define the instruction expansion as
+All forty baseline timing cases pass region and copy checks. Table~\ref{tab:instructions} reports native counts, including manager execution. Define instruction expansion as
 \begin{equation}
  E_{b,c} = I_{b,c}/I_{b,\mathrm{original}},
 \end{equation}
-where $b$ denotes the workload and $c$ the slot count. The scan-based baseline executes 43.57--67.73 times as many instructions as the original ELFs. Register preservation, traps, descriptor checks, linear lookup, and copying contribute to this overhead. Native counts exclude modeled external fetch latency, so instruction expansion alone does not determine hardware slowdown. The comparison motivates reducing dispatch and lookup costs.
+where $b$ denotes the workload and $c$ the slot count. Expansion ranges from 43.57 to 67.73. Register preservation, traps, descriptor checks, linear lookup, and copying contribute to this overhead; native counts exclude modeled memory stalls.
 
-Increasing slot capacity does not consistently reduce executed instructions. Fib decreases from 2,231,240 instructions at one slot to 1,703,225 at eight, a 23.66\% reduction. Fsm and matmul also decrease overall, although fsm increases at two slots. Qsort increases from 112,837 to 125,988 instructions while copies decrease from 474 to 379.
+Capacity has competing effects. Fib's instruction count falls by 23.66\% from one to eight slots. Fsm and matmul also decrease overall, whereas qsort's count rises from 112,837 to 125,988 while copies fall from 474 to 379. Fewer transfers therefore do not guarantee less executed work. One-slot runs also demonstrate replacement with virtual returns and supported indirect dispatch.
 
-The timing capture counts fetch regions, payload reads, and stores directly. It does not export manager hit, eviction, or dispatch diagnostics, so the counters cannot isolate individual manager costs. Baseline and indexed-manager instruction counts require separate measurements because their lookup and link-maintenance operations differ.
-
-One-slot runs exercise replacement, virtual returns, and supported indirect dispatch. Their management overhead motivates direct chaining. Energy evaluation, hardware-cache parity, and a comparison of flush replacement with FIFO remain outside the measured results.
+The counters distinguish fetch regions and copy traffic but do not isolate lookup, eviction, and dispatch costs. The following comparisons evaluate direct chaining and indexed maintenance as mechanisms for reducing that overhead.
 
 \section{Conditional Fetch-Latency Estimates}
 \subsection{Model and accounting}
-We estimate latency from observed accesses without changing execution. A simulator hook counts every dynamic fetch, including decoded-cache hits, and scalar semantic memory accesses. It excludes loader and debugger reads. The model preserves native execution and cycle CSRs. Let $N$ denote native cycles, $F$ fetches, $L$ external first-word latency, $B$ sequential-word latency, and $S$ SRAM latency. Each latency represents a total cycle count. For uncached original fetches,
+A simulator hook counts every dynamic fetch, including decoded-cache hits, and scalar semantic memory accesses, excluding loader and debugger reads. The analytical model leaves execution and cycle CSRs unchanged. Let $N$ denote native cycles, $F$ fetches, and $L$, $B$, and $S$ the total external first-word, sequential-word, and SRAM latencies. Uncached execution costs
 \begin{equation}
  C_{\mathrm{uncached}}=N+F(L-1).
 \end{equation}
-For a cold 32-byte-line hardware cache with $M$ misses,
+A cold hardware cache with 32-byte lines and $M$ misses costs
 \begin{equation}
  C_{\mathrm{hardware}}=N+F(S-1)+M(L+7B).
 \end{equation}
-The tag/hit access precedes a blocking full-line fill on misses. Hardware geometry is configurable; this study uses direct mapping and LRU replacement. For software, with $T$ copy transactions, $R$ backing words read and $W$ slot words stored,
+where the tag/hit access precedes a blocking full-line fill. Hardware geometry is configurable; the controls use direct mapping. For software, let $T$ denote copy transactions, $R$ backing words read, and $W$ slot words stored:
 \begin{equation}
 \begin{split}
  C_{\mathrm{software}}={}&N+F(S-1)+T(L-1)\\
  &+(R-T)(B-1)+W(S-1).
 \end{split}
 \end{equation}
-Subtracting one avoids charging the base fetch, load, or store cycle twice. With chaining, $W=W_{\mathrm{copy}}+W_{\mathrm{link}}$ includes block-copy stores and link installation and restoration stores. We require $R=W_{\mathrm{copy}}=8T$ and account for every retired fetch. Link stores make $R=W$ an invalid general requirement. The external model assumes a buffer that retains sequential words within a 32-byte line; returning to a line starts a new transaction. The program issues eight scalar loads per copy. The sequential latency assumes buffering and favors the software design; DMA performance remains unmeasured.
+Subtracting one avoids charging base cycles twice. With chaining, $W=W_{\mathrm{copy}}+W_{\mathrm{link}}$ includes installation and restoration stores; $R=W_{\mathrm{copy}}=8T$. The model accounts for every retired fetch and assumes buffering of sequential words within a 32-byte line. Each copy still executes eight scalar loads. This buffering favors software; DMA behavior is unmeasured.
+
+The model retains common data accesses at native cost and excludes overlap, contention, and additional trap or fence pipeline penalties. We reprice forty runs across $L\in\{1,20,100,300\}$, $B\in\{1,4\}$, and $S\in\{1,2\}$, yielding 640 estimates without additional executions.
 
 \subsection{Sensitivity and comparison}
-The 640 sensitivity rows reprice forty observed runs across $L\in\{1,20,100,300\}$, $B\in\{1,4\}$, and $S\in\{1,2\}$. These rows represent analytical estimates, not separate executions. Repricing is valid within this model because estimated latencies do not alter execution, scheduling, or CSR-visible time. Common data accesses retain native cost. The model excludes overlap, contention, and additional trap or fence pipeline penalties.
-
 \begin{table}[t]
-\caption{Estimated cycles at eight slots, $L=100$, $B=S=1$. HW denotes a hardware cache with 256 data bytes. Speedup is the ratio of uncached to software cycles.}
+\caption{Unchained scan-based baseline: estimated cycles at eight slots, $L=100$, $B=S=1$. HW denotes a hardware cache with 256 data bytes. Speedup is the ratio of uncached to software cycles.}
 \label{tab:estimated}
-\centering\scriptsize
+\centering\footnotesize
 \begin{tabular}{lrrrr}
 \hline
 Workload & Uncached & Software & HW & Speedup \\
@@ -258,17 +218,20 @@ qsort & 201,600 & 163,509 & 7,901 & 1.23 \\
 \end{tabular}
 \end{table}
 
-At $L=100$, the eight-slot software runs require fewer estimated cycles than uncached execution and more than modeled hardware caching (Table~\ref{tab:estimated}). At $L=20$, all four require more estimated cycles than uncached execution. With $B=S=1$, break-even values of $L$ are approximately 43.58 cycles for fib, 58.08 for fsm, 50.19 for matmul, and 76.73 for qsort. The predicted gains depend on external latency and the buffering assumption.
+At $L=100$, eight-slot unchained software requires fewer estimated cycles than uncached execution but more than modeled hardware caching (Table~\ref{tab:estimated}). At $L=20$, all four workloads exceed uncached costs. For $B=S=1$, let $I_o$ denote original instructions, $E=N_s/I_o$ software native expansion, and $\rho=T/I_o$ copy intensity. Then
+\begin{equation}
+ \operatorname{speedup}(L)=\frac{I_o L}{N_s+T(L-1)}
+ =\frac{L}{E+\rho(L-1)}.
+\end{equation}
+For $\rho<1$, software benefits only when $L>(E-\rho)/(1-\rho)$. Break-even latencies are approximately 43.58 cycles for fib, 58.08 for fsm, 50.19 for matmul, and 76.73 for qsort. Higher external latency favors low-copy-intensity workloads; higher SRAM latency charges every manager fetch.
 
-The 256 slot bytes account for only part of software SRAM use. The scan-based baseline requires another 11,576 bytes for fib, 12,568 for fsm and matmul, and 14,216 for qsort to hold resident code, tables, state, and stacks. The indexed manager's complete footprint remains unmeasured. Hardware controls use an 8-KiB power-of-two cache data capacity that fits within the baseline's resident-plus-slot allocations. The comparison excludes hardware tags, control storage, and silicon area, so equal byte budgets do not establish equal area. Software requires more estimated cycles even than the equal-slot hardware model in Table~\ref{tab:estimated}.
+The 256 slot bytes exclude resident storage. The baseline requires another 11,576 bytes for fib, 12,568 for fsm and matmul, and 14,216 for qsort. Separate 8-KiB hardware controls fit within those total allocations. Indexed-manager footprints remain unmeasured, and neither byte comparison establishes equal area.
 
 \subsection{Workload-dependent execution costs}
-Management overhead and copy traffic explain part of the variation across workloads. Table~\ref{tab:workloads} relates static block counts to observed copies. Each transaction loads one eight-word block. Copy counts cannot determine dispatch counts or miss rates without total residency lookups, and static block counts do not identify the dynamic working set.
-
 \begin{table}[t]
-\caption{Observed block copies. Copy intensity $T/I_o$ divides eight-slot copies by original executed instructions.}
+\caption{Scan-based baseline block copies. Copy intensity $T/I_o$ divides eight-slot copies by original executed instructions.}
 \label{tab:workloads}
-\centering\scriptsize
+\centering\footnotesize
 \begin{tabular}{lrrrrr}
 \hline
  & Image & \multicolumn{3}{c}{Copy transactions} & $T/I_o$ \\
@@ -282,31 +245,48 @@ qsort & 30 & 474 & 460 & 379 & 18.800 \\
 \end{tabular}
 \end{table}
 
-For $B=S=1$, let $I_o$ denote the original instruction count, $N_s$ the software native cycles, $E=N_s/I_o$ the native expansion, and $\rho=T/I_o$ the copy intensity. The latency equations give
-\begin{equation}
- \operatorname{speedup}(L)=\frac{I_o L}{N_s+T(L-1)}
- =\frac{L}{E+\rho(L-1)}.
-\end{equation}
-The denominator captures management overhead and transfer cost. For $\rho<1$, software requires fewer cycles than uncached execution only when $L>(E-\rho)/(1-\rho)$. This condition yields the four eight-slot thresholds under the stated model.
+The matched comparison in Table~\ref{tab:chain-capacity} evaluates chaining across the same capacities.
 
-\textbf{Fib: repeated code, few copies.} Six fib(12) calls revisit the same function and base-case tests. Copies decrease from 9,774 at one slot to 13 at eight, despite fourteen static images. This pattern indicates reuse of a subset of blocks. At eight slots, $E=43.57$ and $\rho\approx0.00033$ are the lowest values among the workloads, producing the lowest break-even latency and a modeled speedup of 2.29 at $L=100$. The run nevertheless records 1,654,358 manager fetches and 48,867 slot fetches. Calls, returns, and split exits continue to incur trap overhead when copying is rare.
+\begin{table*}[t]
+\caption{Matched chaining results for the scan-based baseline. Each slot holds 32 bytes; estimated cycles use $L=20$, $B=S=1$. Change is $100(C_{\mathrm{on}}/C_{\mathrm{off}}-1)$; negative values favor chaining. All 24 executions pass.}
+\label{tab:chain-capacity}
+\centering\small
+\begin{tabular}{lrrrrrr}
+\hline
+ & & \multicolumn{2}{c}{Native instructions} & \multicolumn{2}{c}{Estimated cycles} & \\
+Benchmark & Slots (bytes) & Off & On & Off & On & Change (\%) \\
+\hline
+fib & 1 (32) & 2,231,240 & 3,110,893 & 2,416,946 & 3,296,599 & $+36.4$ \\
+fib & 2 (64) & 1,919,424 & 2,719,850 & 2,025,900 & 2,826,326 & $+39.5$ \\
+fib & 8 (256) & 1,703,225 & 669,735 & 1,703,472 & 669,982 & $-60.7$ \\
+\hline
+fsm & 1 (32) & 149,776 & 203,823 & 161,290 & 215,337 & $+33.5$ \\
+fsm & 2 (64) & 152,927 & 259,720 & 164,441 & 271,234 & $+64.9$ \\
+fsm & 8 (256) & 125,141 & 129,045 & 127,136 & 131,040 & $+3.1$ \\
+\hline
+matmul & 1 (32) & 46,983 & 66,915 & 51,106 & 71,038 & $+39.0$ \\
+matmul & 2 (64) & 37,778 & 45,209 & 39,621 & 47,052 & $+18.8$ \\
+matmul & 8 (256) & 36,404 & 16,145 & 36,765 & 16,506 & $-55.1$ \\
+\hline
+qsort & 1 (32) & 112,837 & 150,961 & 121,843 & 159,967 & $+31.3$ \\
+qsort & 2 (64) & 114,469 & 198,326 & 123,209 & 207,066 & $+68.1$ \\
+qsort & 8 (256) & 125,988 & 300,370 & 133,189 & 307,571 & $+130.9$ \\
+\hline
+\end{tabular}
+\end{table*}
 
-\textbf{Matmul: loop reuse.} The fixed $4\times4$ kernel repeatedly executes loop-control and arithmetic instructions. Copies decrease from 217 to 97 to 19 as slot capacity increases, consistent with improved code retention. At eight slots, $E=48.93$ and copy intensity of 2.554\% are both below fsm's values. Matmul's modeled speedup is 1.94, compared with fsm's 1.67 at the same latencies. Startup and cold copies may contribute more to this short run than to fib, but the counters do not isolate startup. Matrix-data locality does not explain the modeled difference because common application data accesses receive no additional latency.
+Table~\ref{tab:workloads} shows code reuse in fib and matmul: at eight slots, they perform only 13 and 19 copies despite 14 and 20 static blocks. Fib has the lowest expansion and copy intensity, producing the lowest break-even latency. It still records 1,654,358 manager fetches versus 48,867 slot fetches because unchained calls, returns, and split exits trap. Matmul's loop reuse also reduces copying; common data accesses receive no added latency, so matrix-data locality does not explain its modeled gains.
 
-\textbf{Fsm: indirect dispatch.} An absolute-pointer jump table selects among eight cases. The transition sequence and FIFO order determine which paths remain resident. One and two slots each produce 606 block copies; eight slots produce 105. The two-slot run executes more instructions without reducing copies. At eight slots, copy intensity is 4.650\% and $E=55.42$, between matmul and qsort. Indirect exits require virtual-target resolution, but every unchained exit traps. These aggregate counts do not isolate indirect-branch cost or branch-prediction effects.
-
-\textbf{Qsort: fewer copies, higher management overhead.} Qsort's partitioning and recursive calls follow different paths as the array changes. Its thirty static images exceed the other workloads' image counts; identifying the active working set requires finer traces. From one to eight slots, copies decrease from 474 to 379 while native instructions increase from 112,837 to 125,988. At eight slots, $E=62.49$ and $\rho=0.188$ are the highest values among the workloads, yielding a modeled speedup of 1.23 at $L=100$. The counters reveal competing transfer savings and runtime overhead without isolating their contributions.
-
-These rankings apply to the evaluated binaries, inputs, FIFO capacities, and runtime. Higher SRAM latency increases the cost of every manager fetch and can eliminate predicted gains. Higher external latency favors workloads with low $\rho$. Inputs, compiler options, block size, chaining, and replacement policy may change the ranking. The following section evaluates chaining through matched executions.
+Fsm's switch dispatch and qsort's recursive partitioning retain higher copy intensity. Fsm performs 606 copies at both one and two slots; qsort saves only 95 copies from one to eight slots while executing more native instructions. Qsort therefore has the highest break-even latency. Aggregate counters do not identify active working sets or separate indirect-resolution and maintenance costs. Copy intensity divides by original instructions, not residency lookups, and is not a miss rate.
 
 \section{Matched Direct-Chaining Results}
-\subsection{Experimental baseline and observed effects}
-In the scan-based baseline, chaining reduces estimated cycles for two workloads at eight slots and increases them for two. The matched study holds inputs, capacities, and latency assumptions fixed while enabling or disabling chaining. All twenty-four runs pass, and repeated executions reproduce their summary fields and timing JSON. Table~\ref{tab:chaining} combines these software results with uncached originals and 256-byte hardware-cache controls from the forty-case timing study at $L=20$, $B=S=1$. Unchained totals and backing image and data bytes agree across captures. The combined table uses separate captures rather than a single four-mode sweep. These results identify dispatch savings and full-scan maintenance overhead that motivate indexed lookup and per-target link lists.
+\subsection{Effects across benchmarks and capacities}
+
 
 \begin{table}[t]
 \caption{Scan-based baseline: estimated cycles at $L=20$, $B=S=1$. Software uses eight slots; hardware uses 256 cache data bytes. These capacities exclude software resident memory.}
 \label{tab:chaining}
-\centering\scriptsize
+\centering\footnotesize
 \begin{tabular}{lrrrr}
 \hline
 Workload & Original & Software & Software & Hardware \\
@@ -320,31 +300,24 @@ qsort & 40,320 & 133,189 & 307,571 & 3,501 \\
 \end{tabular}
 \end{table}
 
-\textbf{Fib:} disabling chaining requires 2.18 times the uncached original's estimated cycles. Enabling chaining reduces cycles to 14.3\% below the original, but requires 17.1 times the hardware model's cycles. \textbf{Fsm:} disabling and enabling chaining require 2.82 and 2.90 times the original's cycles, respectively. Enabling chaining increases cycles by 3.1\%; the hardware model predicts a 17.7-fold speedup over uncached execution. \textbf{Matmul:} disabling chaining requires 2.47 times the original's cycles. Enabling chaining reduces this ratio to 1.11 (10.9\% above the original), while requiring 16.3 times the hardware estimate. \textbf{Qsort:} disabling and enabling chaining require 3.30 and 7.63 times the original's cycles, respectively. Enabling chaining requires 2.31 times the unchained cycles; the hardware model predicts an 11.5-fold speedup over uncached execution. All ratios derive from modeled cycle totals.
+Table~\ref{tab:chain-capacity} reports all twelve off/on pairs for the scan-based baseline. Chaining reduces estimated cycles only for eight-slot fib and matmul, by 60.7\% and 55.1\%. Every one- and two-slot pair regresses, and eight-slot fsm and qsort increase by 3.1\% and 131\%. The table exposes the capacity dependence that motivates reducing link-maintenance work.
 
-The 2.54-fold fib and 2.23-fold matmul improvements compare software execution with chaining disabled and enabled. Equal slot and cache-data capacities exclude software's resident code, tables, and stacks. Separate \texttt{hardware\_total} cases use 8 KiB; Table~\ref{tab:chaining} uses 256-byte \texttt{hardware\_slots} controls. At eight slots, fib, fsm, matmul, and qsort record 15, 59, 25, and 461 link stores, respectively. These stores count installations and restorations; they do not count chain hits.
+Table~\ref{tab:chaining} places eight-slot results beside uncached and hardware controls. Chained fib requires 14.3\% fewer estimated cycles than uncached execution; matmul remains 10.9\% above it. Both exceed the hardware estimates. The table combines separate captures whose unchained totals and backing image and data bytes agree. Hardware capacity is 256 data bytes; separate 8-KiB controls are not substituted.
 
-Chaining preserves backing-copy and slot-fetch counts in every matched pair. Transfer reductions therefore do not explain its gains. With $B=S=1$, the comparison reduces to
+Backing copies and slot fetches remain unchanged in every off/on pair. With $B=S=1$,
 \begin{equation}
  \frac{C_{\mathrm{off}}}{C_{\mathrm{on}}}
  =\frac{N_{\mathrm{off}}+T(L-1)}{N_{\mathrm{on}}+T(L-1)},
 \end{equation}
-where $T$ is the unchanged copy count in each matched baseline pair. Native cycles $N$ include link writes, full-scan invalidation, and fence instructions. Setting $S=1$ eliminates additional SRAM stalls while retaining those instruction costs. For larger $S$, each patch or restoration store adds $S-1$. The indexed manager avoids full-scan invalidation, motivating a separate matched comparison.
+where $T$ is the shared copy count and $N$ includes link writes, full-scan restoration, and fences. Gains therefore reflect native work rather than fewer transfers. For $S>1$, each link store also adds $S-1$ cycles.
 
-\subsection{Sources of chaining gains and regressions}
-\textbf{Fib and matmul reuse patched paths.} At eight slots, fib and matmul perform 13 and 19 backing transactions and record 15 and 25 link stores, respectively. Fib's manager fetches decrease from 1,654,358 to 620,868; matmul's decrease from 35,444 to 15,185. Repeated direct-call paths, direct control transfers, and loop edges can bypass dispatch, whereas returns still trap. Estimated cycles decrease by 60.7\% and 55.1\% relative to the unchained software baseline.
-
-\textbf{Fsm and qsort expose full-scan maintenance costs.} Fsm's eight-slot baseline estimate increases by 3.1\%, with 105 transfers and 59 link stores. Its indirect switch targets and returns continue to dispatch. Qsort's estimate increases by 131\%, with 379 transfers and 461 link stores. Each baseline FIFO installation scans 64 exit entries at eight slots. The capture lacks chain-hit and per-operation instruction counts, preventing attribution of exact costs to scanning, indirect resolution, or link maintenance. Per-target link lists eliminate this capacity-wide scan.
-
-\textbf{Small capacities limit chaining opportunities.} Chaining increases cycles in every one- and two-slot baseline pair. Several one-slot runs record zero link stores because installing the target evicts the source before patching, while installation still scans all exit metadata. Same-block direct transfers can chain in one slot, but their savings do not offset baseline overhead. This result motivates reducing maintenance work even when no direct link survives; it does not establish the indexed manager's behavior.
+Fib and matmul reuse patched paths and reduce manager fetches from 1,654,358 to 620,868 and from 35,444 to 15,185, respectively. Returns still trap. In contrast, each baseline installation scans 64 exit positions at eight slots, including cases where installing a target evicts its source and prevents patching. These costs motivate per-target lists and a fast path for sources with no outgoing links. The records count link stores, not chain hits, so they cannot isolate scan costs or direct-link utilization.
 
 \subsection{Indexed runtime comparison}
-The indexed manager reduces instruction counts in four of five recorded comparisons; two-slot qsort increases. Table~\ref{tab:indexed} compares linear lookup and full-scan unlinking against indexed lookup and per-target link lists at matched capacities. Both configurations use identical benchmark ELFs, the same MPACT simulator copy, and a common generated entry index. The baseline searches that index linearly. All ten executions pass. These five comparisons quantify the combined effect of the lookup and link-maintenance features.
-
 \begin{table}[t]
 \caption{Native instruction counts with chaining. The scan-based baseline uses linear residency and entry searches with full-scan unlinking. The indexed manager uses indices and per-target link lists.}
 \label{tab:indexed}
-\centering\scriptsize
+\centering\footnotesize
 \begin{tabular}{lrrr}
 \hline
 Workload / slots & Scan-based & Indexed & Change (\%) \\
@@ -358,35 +331,24 @@ fib / 1 & 3,142,994 & 2,973,903 & $-5.4$ \\
 \end{tabular}
 \end{table}
 
-At $L=20$, $B=S=1$, eight-slot modeled cycles decrease from 132,197 to 85,190 for fsm and from 307,257 to 185,045 for qsort. Two-slot qsort increases from 206,757 to 213,253. The indexed manager skips outgoing-link processing for sources whose outgoing masks are empty. Copy and link-store counts remain unchanged across each pair, so differences in native execution account for the modeled cycle changes. The comparison changes residency lookup, indirect-target lookup, and unlinking together; it cannot isolate their contributions. The two-slot qsort regression shows that index and list maintenance can outweigh scan savings. A full indexed-manager comparison with chaining disabled and enabled, uncached execution, and hardware controls remains future work, together with complete resident-footprint measurements.
+The indexed manager reduces native instructions in four of five matched cases (Table~\ref{tab:indexed}); all ten executions pass. The matched baseline searches the shared generated entry index linearly; its totals belong to a separate capture from the off/on matrix. At $L=20$, $B=S=1$, estimated cycles fall from 132,197 to 85,190 for eight-slot fsm and from 307,257 to 185,045 for eight-slot qsort. Two-slot qsort rises from 206,757 to 213,253.
 
-\subsection{Design implications}
-Chaining benefits execution paths that repeatedly reach resident targets. Fib and matmul demonstrate this dispatch-bypass mechanism. Full-scan restoration adds work on each installation, motivating per-target link lists, while linear residency and indirect-entry searches motivate the block map and exact-entry index. The five-case comparison evaluates these features together. Chain-hit counts and per-operation instruction measurements remain necessary to separate their effects and quantify direct-link utilization.
+Copy and link-store counts remain unchanged across each pair. The comparison jointly changes residency lookup, indirect-entry lookup, and unlinking, so it evaluates their combined effect. The two-slot regression shows that index and list maintenance can outweigh saved scans. These five cases do not supply an indexed-manager off/on matrix or establish gains over uncached execution or hardware caching.
 
 \section{Limitations and Next Experiments}
-\subsection{Execution provenance and protection}
-All observed software runs fetch exclusively from resident text or slots. The packager omits original executable text from its original addresses. The timing hook checks each dynamic fetch against linked resident-text and slot intervals, counts manager and slot fetches, and rejects runs with violations. Every tested software case passes these checks and the fetch/retirement equality check. Simulated memory lacks execute protection, and the linker reports a read/write/execute LOAD segment. The checks establish fetch locations for observed executions, while correctness of every in-slot transfer and safety for arbitrary programs require further validation.
+Observed software runs fetch only from resident text or slots and pass fetch/retirement and copy-accounting checks. These observations do not establish arbitrary-program safety or validate every in-slot transfer. Simulated memory lacks execute protection, and the linker reports a read/write/execute LOAD segment. Residency-generation traces with deliberate violations and repeated slot reuse are needed to test stale links and distinguish application work from manager execution.
 
-Future validation will trace block entries and exits by residency generation, including deliberate violations and repeated slot reuse. Traces must separate application and manager instructions to quantify application work.
+Four fixed workloads provide limited compiler-output coverage. Broader support requires malformed-ELF, address-wrapping, alternate-link-register, and indirect-target tests. Exhaustive branch, source-eviction, displacement, and RV32 trap coverage remains open. A flush implementation would enable chaining-by-replacement-policy comparisons.
 
-\subsection{Coverage and optimization}
-Four fixed programs provide limited compiler-output coverage. Hidden relative pointers, PC-sensitive code, and unsupported references remain outside the accepted set. Broader support requires tests for malformed ELFs, address wrapping, alternate link registers, and indirect targets.
-
-The twenty-four indexed-manager PASS subcases exercise calls, returns, switch dispatch, and replacement. Native graph/index tests cover self-links, incoming fan-in, outgoing removals, reverse block-ID ordering, and eviction at four capacities. Exhaustive branch, source-eviction, instruction-displacement, and RV32 trap coverage remains open. Residency-generation traces and a flush implementation will support stale-link validation and chaining-by-replacement-policy comparisons.
-
-The block-ID map and link-list arrays add resident memory to runtime code, exit records, and two 4-KiB stacks. The reported baseline footprint excludes these indexed structures. Embedded evaluation requires complete footprint measurements, hardware area and tag/control costs, measured fence and trap behavior, and calibrated memory and energy models. Latency sweeps quantify sensitivity within the model; hardware measurements must establish device-level costs.
+The full indexed-manager timing and footprint matrix remains unmeasured. Embedded evaluation requires complete resident-memory accounting, hardware tag/control and area costs, calibrated trap and fence timing, and memory and energy models. The latency sweeps quantify sensitivity within assumed costs; hardware measurements must establish device-level performance.
 
 \section{Artifact Availability and AI Assistance}
-The repository contains pinned setup instructions, patches, benchmarks, runtime code, tests, and compact references. The five-case indexed-manager comparison appears in \path{runtime/README.md}; a tracked full-matrix reference remains open. Full run artifacts remain local and ignored. Runners accept compiler selection, and the chaining runner takes an output directory. Fresh-environment validation remains open.
+Source, setup instructions, tests, and compact references reside at \url{https://github.com/JaredLai/elec554-software-icache}. Reference CSV files support the tables; \path{runtime/README.md} documents the five-case indexed comparison. Full captures remain local. Repository instructions describe reproduction and tool versions; fresh-environment validation remains open.
 
-We transcribed the report tables from tracked CSV files and calculated ratios from recorded native instruction counts. Two pdfLaTeX passes with the supplied IEEEtran class rebuild the PDF. The append-only project log records commands, source changes, failed attempts, decisions, and validation.
-
-AI coding assistants supported literature inspection, planning, implementation, testing, evidence recording, cleanup, and report editing. Assistant validation covered the forty-run unchained baseline study, numerical reproduction of the twenty-four-case chaining study, and review of trap-frame and destination semantics.
-
-Assistant checks included executable tests, source and binary audits, counter comparisons, and report rendering. Independent human replication and formal correctness proof remain open. The authors retain responsibility for the code, citations, measurements, and conclusions.
+AI assistants supported implementation, testing, evidence checks, and report editing. Validation included executable tests, source and binary audits, numerical reproduction, and rendering. Separate agent checks covered executable workloads and trap-frame semantics. Cross-checks identified unsupported interpretations of aggregate counters, demonstrating the need to verify generated claims against recorded evidence. Agent checks do not replace independent human replication or a correctness proof. The authors retain responsibility for the code, citations, measurements, and conclusions.
 
 \section{Conclusion}
-We execute relocated RV32IM blocks through a resident FIFO cache with optional direct chaining. The manager uses a block-to-slot map, an exact-entry index, and per-target incoming-link lists. Fifteen Python test methods pass, including twenty-four indexed-manager workload subcases; native graph tests pass at four capacities. The scan-based baseline studies quantify dispatch and maintenance overhead across forty unchained and twenty-four chaining cases. Five matched comparisons show instruction reductions in four cases and a 3.3\% increase for two-slot qsort after indexing and targeted unlinking. The simulator evidence does not establish hardware-cache parity. Future work includes matched timing and footprint comparisons, RV32 stale-link validation, flush-policy evaluation, and hardware-cost calibration.
+We execute relocated RV32IM blocks through a resident FIFO cache while preserving virtual returns and instruction coherence. Direct chaining reduces repeated dispatch, but its benefit depends on capacity and maintenance cost. Indexed lookup and targeted unlinking reduce native instructions in four of five matched comparisons; two-slot qsort increases by 3.3\%. These results motivate workload- and capacity-specific evaluation. Hardware-cache parity remains unestablished; full indexed-manager measurements, stale-link validation, and calibrated hardware costs are the next evaluation steps.
 
 \begin{thebibliography}{00}
 \bibitem{miller} J. E. Miller and A. Agarwal, ``Software-based instruction caching for embedded processors,'' in \emph{Proc. 12th Int. Conf. Architectural Support for Programming Languages and Operating Systems (ASPLOS)}, 2006, pp. 293--302. [Online]. Available: \url{https://groups.csail.mit.edu/cag/raw/documents/Miller-ASPLOS-2006.pdf}

@@ -25,16 +25,19 @@ invalidation. Estimates are separate additive accounting, not hardware timings.
   Older 16-case controls and 40-case timing references remain distinct. Detailed
   block-entry/exit/generation traces and full diagnostic export are not complete.
 - [ ] **Direct chaining and FIFO unlinking implemented; full gate still open.**
-  Merged PR #1 adds `jal x0` exit patching, source-survival checking, incoming
-  EBREAK restoration and `fence.i` on each patch. All 24 FIFO off/on cases pass and
-  reproduce numerically. Full slot/exit scans differ from the paper's optimized
-  bookkeeping. Flush policy and focused exhaustive stale-chain/branch/return/
+  Direct `jal x0` exit patching, source-survival checking, incoming EBREAK
+  restoration and `fence.i` on each patch are implemented. The indexed manager
+  uses a block-to-slot map, exact-entry binary search and per-target incoming-link
+  lists; native graph/index tests cover four capacities. All 24 scan-based
+  baseline FIFO off/on cases pass and reproduce numerically. Flush policy and
+  focused exhaustive stale-chain/branch/return/
   same-slot tests remain incomplete; do not mark this broader gate finished.
 - [ ] **Matched study/report partially complete.** 40 unchained timing cases and
   640 analytical latency scenarios; 24 matched FIFO chaining cases at L=20/B=S=1.
   Chaining helps fib/matmul at eight slots but loses on fsm/qsort and every one-/
-  two-slot pair. The eight-page report/diagram and benchmark analysis now include
-  chaining and a fixed-assumption four-way baseline table. The
+  two-slot pair. The six-page report/diagram includes a complete benchmark ×
+  capacity × off/on baseline table, a four-way control table and a separate
+  five-case indexed-manager comparison. The
   full chained/unchained × FIFO/flush matrix, current fresh-clone/WSL validation
   and calibrated hardware comparison are not complete.
 
@@ -49,15 +52,16 @@ invalidation. Estimates are separate additive accounting, not hardware timings.
 - `results/reference/runtime/`: historical checkpoint native counts.
 - `results/reference/fetch-timing/`: unchained access counts/estimates and versions.
 - `results/reference/chaining/`: 24 matched counts, original/reproduction source
-  metadata and ELF/allocated-section hashes; current source hashes match capture.
-- `report/main.tex`/`main.pdf`: eight-page current implementation/results report,
+  metadata and ELF/allocated-section hashes identifying scan-based capture code.
+  These source hashes do not describe the indexed manager.
+- `report/main.tex`/`main.pdf`: six-page implementation/results report,
   with explicit remaining validation and optimization gates.
 
 The original paper achieved under 10% hardware-cache overhead on five of nine
 benchmarks using optimized runtime bypass. Our measured chain benefits/regressions
 are conditional software-vs-software comparisons, not that near-parity result.
 The paper's FIFO chain-creation bookkeeping discussion is not a universal eviction
-penalty for this different full-scan implementation.
+penalty for either the scan-based baseline or the indexed/list-based manager.
 
 ## Retention and publication
 

@@ -19,7 +19,7 @@ comparisons at declared latencies, not hardware speedups or universal benefits.
 - `results/reference/fetch-timing/`: unchained native/access counts and 640 analytical scenarios.
 - `results/reference/chaining/`: 24 matched off/on records and reproduction/hashes.
 - `results/raw/`: full local ignored runtime/chaining captures, not current tracked files.
-- `report/`: eight-page IEEE source/PDF with chaining and four-way comparisons;
+- `report/`: six-page IEEE source/PDF with all-capacity chaining and four-way comparisons;
   compiled directly with pdfLaTeX or VS Code.
 - `docs/`, `plans/`: methodology, append-only history, audit and checkpoint status.
 
@@ -64,7 +64,7 @@ python3 preprocessing/run_fetch_study.py --out results/raw/runtime-fetch-NEW-ID
 python3 preprocessing/run_chaining_sweep.py results/raw/chaining-NEW-ID
 ```
 
-- The full test suite contains 14 tests; the chaining test executes 24 subcases.
+- The full test suite contains 15 tests; the chaining test executes 24 subcases.
   Missing tools may cause skips, which are not successful verification.
 - Chaining's 24 reference records and timing JSON were independently reproduced
   exactly on the development host. Runtime allocated sections matched; ELF files
@@ -73,8 +73,10 @@ python3 preprocessing/run_chaining_sweep.py results/raw/chaining-NEW-ID
 - Native `.proto` counters remain separate from `.timing.json` estimates.
   Estimates assume blocking accesses and a sequential external-word buffer;
   `simulator/TIMING.md` states equations, footprint budgets and limits.
-- Direct chaining uses a full slot/exit scan for invalidation, not the original
-  paper's optimized bookkeeping. Flush replacement, indirect chaining, general
+- The indexed manager uses a block-to-slot map, exact-entry binary search and
+  per-target incoming-link lists. The 24-case reference measures a scan-based
+  baseline; the five-case indexed comparison is documented in `runtime/README.md`.
+  Flush replacement, indirect chaining, general
   interrupts and complete manager diagnostic export remain unsupported.
 
 Compact summaries and provenance are tracked; raw images/binaries/maps/logs stay

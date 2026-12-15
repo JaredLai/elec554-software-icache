@@ -30,8 +30,10 @@ model outputs, not observed hardware speedups or the original paper's performanc
 
 The model assumes blocking accesses and a retained sequential external word
 buffer; no overlap, contention, precise trap/fence timing, hardware tag area,
-energy or asynchronous interrupts. Direct chaining and full-scan incoming-link
-restoration are now implemented and covered by a separate 24-case off/on study.
+energy or asynchronous interrupts. A separate 24-case off/on study measures the
+scan-based chaining baseline. The indexed manager uses per-target incoming-link
+restoration and has a separate five-case comparison; the full indexed timing and
+footprint matrix remains open.
 0006 separates copy and patch stores; all stores retain their SRAM extra costs.
 Detailed manager hit/eviction diagnostics and flush policy remain open. Trace
 estimates do not feed back into cycle CSRs. Native
@@ -40,6 +42,8 @@ reference results remain historical rather than being silently overwritten.
 
 The report update distinguishes the unchained sensitivity dataset from matched
 chaining benefits/regressions and preserves the resident-footprint/area caveats.
-It is built directly with pdfLaTeX/VS Code, not a Python compilation script.
+The six-page report includes all 12 benchmark/capacity off/on pairs in Table IV
+and keeps the indexed comparison separate. It builds directly with pdfLaTeX/VS
+Code, not a Python compilation script.
 Original and rerun chaining CSV/timing values match exactly on the development
 host; that is not a bit-identical build or fresh-environment validation.

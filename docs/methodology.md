@@ -6,8 +6,11 @@ The post-link RV32IM rewriter emits eight-word chunks, virtual links and exit
 metadata. The resident FIFO runtime copies words into SRAM, fences, and executes
 them. Unchained exits trap through a GPR-preserving dispatcher. Optional direct
 chaining patches a resident direct exit to `jal x0`; indirect targets/returns still
-trap. A full slot/exit scan restores incoming links before target-slot reuse.
-This is not the original paper's optimized invalidation scheme.
+trap. The indexed manager uses per-target incoming-link lists, a block-to-slot
+map and exact-entry binary search. Reference off/on measurements use a scan-based
+baseline with full slot/exit scans. A separate five-case comparison evaluates the
+combined indexing/list changes; its baseline reads the generated entry index
+linearly, and its counts are distinct from the off/on capture.
 
 Three reference sets must be kept distinct:
 
@@ -36,7 +39,7 @@ python3 preprocessing/run_chaining_sweep.py results/raw/chaining-NEW-ID
 ```
 
 Set `RISCV_GCC` if the compiler is not on PATH; the chaining test otherwise skips
-when only a local `.tools` compiler exists. There are 14 test methods, with 24
+when only a local `.tools` compiler exists. There are 15 test methods, with 24
 execution subcases in the chaining method. Skips are not verification. Run both
 standalone timing C++ tests as documented under `simulator/`.
 

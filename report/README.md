@@ -1,7 +1,7 @@
 # Executable RV32 instruction-cache report
 
 - `main.tex`: current implementation, matched chaining results and fixed-assumption comparisons.
-- `main.pdf`: compiled eight-page IEEE conference-format report.
+- `main.pdf`: compiled six-page IEEE conference-format report.
 - `IEEEtran.cls` and `template-conference.tex`: supplied template resources.
 
 ## Compile
@@ -17,21 +17,33 @@ pdflatex -interaction=nonstopmode -halt-on-error main.tex
 Tables are directly in LaTeX: no Python generator, experiment rerun or shell-escape
 is needed. Standard TeX Live LaTeX-extra/pictures packages supply `flushend` for
 final-column balancing and TikZ (`arrows.meta`, `shapes.geometric`) for Figure 1.
-Auxiliary outputs are ignored.
+Auxiliary outputs are ignored. The report uses the supplied conference class
+without margin or line-spacing overrides, with ten-point body text and
+eight-point table/figure labels. The six-page PDF exceeds the five-page minimum;
+see `docs/rubric-checklist.md` for the content and format audit.
 
 ## Current coverage
 
 - Post-link RV32IM rewriting, real SRAM copying, virtual returns, traps/GPRs and
   instruction-decode coherence.
-- Optional direct `jal x0` chaining, source-survival checks and full-scan incoming
+- Optional direct `jal x0` chaining, source-survival checks and per-target incoming
   link restoration before FIFO reuse. Indirect exits/returns still dispatch.
 - Figure 1 separates build from execution and explicitly shows the patched-direct
   bypass, unpatched trap path, hit/miss split, unlink/copy and optional patch step.
 - The 40-case **unchained** fetch study and its 640 analytical latency rows remain
   separate from the 24 actual matched chaining cases. All 24 numerical results
   reproduced on the existing host; ELF files were not bit-identical.
-- The full suite passes 14 methods, including 24 off/on execution subcases, plus
+- The full suite passes 15 methods, including 24 off/on execution subcases, plus
   both standalone timing C++ tests. Focused exhaustive stale-link tests remain open.
+
+## Benchmark, capacity, and chaining comparison (Table IV)
+
+The report includes all 12 matched pairs from
+`results/reference/chaining/summary.csv`: four benchmarks, capacities of 1/2/8
+slots (32/64/256 bytes), and chaining off/on. The table gives native instruction
+counts, estimated cycles at L=20/B=S=1, and the signed percentage change in
+estimated cycles. Negative changes favor chaining. These are scan-based baseline
+measurements; Table VI reports the separate five-case indexed-manager comparison.
 
 ## Four-way comparison (Table V)
 

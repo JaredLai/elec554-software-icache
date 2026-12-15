@@ -105,3 +105,39 @@ Updated root/runtime/preprocessing/simulator/methodology/plan/rubric documentati
 Revised report to eight IEEE pages. Figure 1 now shows the patched-direct bypass loop and optional patch step in addition to unpatched trap/hit/miss/unlink/copy/resume paths. Added executable chain mechanics, patch-vs-copy equations, matched gains/regressions and paper comparison. At the user's request relayed by read-only Herdr agent `results-guide`, added a concise four-way L=20/B=S=1/eight-slot table: fib 781880/1703472/669982/39283; fsm 45160/127136/131040/2555; matmul 14880/36765/16506/1014; qsort 40320/133189/307571/3501 (original uncached/software off/software on/hardware 256 data bytes). Originals/hardware reuse the earlier 40-case capture; off totals and backing code/data bytes match across datasets. This is not a new four-way run, and hardware_total's separate 8-KiB budget is not substituted. Fib on has 14.3% fewer estimated cycles than uncached; matmul on still has 10.9% more. The 2.54x/2.23x improvements compare software off/on, not original/on. All are conditional estimates, not measured hardware/energy gains or equal-area comparisons.
 
 Validation: `RISCV_GCC=... python3 -m unittest discover -s preprocessing/tests -v` passes 14 methods, including 24 off/on executions; both timing C++ tests pass under `-Wall -Wextra -Werror`. Direct reference checks confirm every native/expansion/100-cycle/four-way table value, source hashes, unchanged copies/slot fetches and every small-capacity loss. Two ordinary pdfLaTeX passes succeed with no overfull/undefined/warning output; PDF has eight letter-size pages. Used installed pdftotext/pdftoppm fallback and inspected Figure 1, new table/ratios, equations and final balanced references. Switched to standard flushend for automatic final-page balancing. No Python report generator, new raw captures, modified experiment values or implementation edits. The new Herdr pane `w1:p9`/`results-guide` is read-only and explained results; main assistant performed file changes. AI drafted/checked documentation and report; author scientific review remains required.
+
+## 2026-12-15 REPORT-RUBRIC-IEEE — condensed report and format audit
+
+User requested report condensation, a benchmark × capacity × chaining off/on
+comparison, and verification against the plan and rubric. The report is six
+US-letter IEEE conference pages. It retains all seven control-flow/latency
+equations and five numerical tables, removes the derived expansion table, and
+adds Table IV with all twelve matched benchmark/capacity pairs (24 baseline
+executions). Every native count, estimated cycle total, capacity byte count, and
+signed cycle change in that table matches the tracked chaining CSV. The separate
+five-case indexed-manager comparison remains distinct from the off/on capture;
+no measurements or raw captures were changed and no runtime experiments were rerun.
+
+Audited PLAN.md, detailed implementation/fetch plans, rubric, supplied conference
+template, and report source/PDF. Corrected stale eight-page, fourteen-test, and
+full-scan-only implementation descriptions in the live plan/documentation. The
+source has fifteen Python test methods; previous execution evidence is retained,
+not represented as a new test run. Broader execution/tracing, chaining/flush,
+stale-link, hardware/energy, fresh-install, and full indexed timing/footprint gates
+remain open. Restored concise AI validation experience, separate-agent checks,
+and limits of agent evidence in Section X to cover the AI/agents rubric item.
+
+Kept the supplied IEEEtran class/template unchanged. A temporary layout probe
+confirms conference two-column mode, nominal 10-point body/12-point baseline,
+516-point text width, 252-point columns, 12-point gutter and 672-point text height
+(TeX points). Source contains no global margin, spacing, or page-height overrides.
+Increased five table bodies and the diagram's unpatched-exit label from seven to
+eight points. Moved the full-width matrix float earlier in the source so it stays
+on page 5 with the other comparison tables; no page-breaking or margin hacks.
+Used the supplied template's Fig. reference convention. Confirmed one-paragraph
+abstract, all author names/emails/net IDs and Rice affiliation, repository link,
+numbered citations and caption positions. Fonts are embedded; PDF pages are
+612 × 792 PDF points. Two isolated pdfLaTeX passes resolve all references without
+warnings or overfull boxes, avoiding IDE auto-build races. Visually inspected
+first-page authors/abstract, diagram, comparison tables and balanced references.
+Reference/data checks and git diff --check pass. No commit, push or publication.
